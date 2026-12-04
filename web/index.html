@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MawriCards Jastip</title>
+  <meta name="description" content="Jastip kartu dari China: katalog, pemesanan, cek status, dan pembayaran MawriCards.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🃏</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/katalog"><span class="logo">🃏</span> MawriCards <small>Jastip</small></a>
+    <button class="menu-btn" id="menuBtn" aria-label="Menu">☰</button>
+    <nav id="nav">
+      <a href="#/katalog" data-r="katalog">Katalog</a>
+      <a href="#/pesan" data-r="pesan">Keranjang <span class="badge" id="cartCount">0</span></a>
+      <a href="#/cek" data-r="cek">Cek Pesanan</a>
+      <a href="#/bayar" data-r="bayar">Bayar</a>
+      <a href="#/staf" data-r="staf" class="nav-staf">Staf</a>
+    </nav>
+  </header>
+  <main id="app"><div class="loading">Memuat…</div></main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-box" id="modalBox"></div></div>
+  <footer class="foot">MawriCards Jastip · Proyek Basis Data Kelompok 7 · data di Supabase (PostgreSQL)</footer>
+  <script src="vendor/supabase-2.120.0.js"></script>
+  <script src="config.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

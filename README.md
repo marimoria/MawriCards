@@ -1,9 +1,39 @@
-# SQL Scripts MawriCards
+# MawriCards Jastip
 
-Skrip PostgreSQL (Supabase) untuk basis data jastip kartu MawriCards, Proyek Basis Data Kelompok 7.
-Versi di folder utama adalah skema **revisi** (Desember 2026). Skrip Fase 3 lama disimpan di [`fase3/`](fase3/).
+Basis data dan situs web jastip kartu MawriCards, Proyek Basis Data Kelompok 7.
 
-## Urutan menjalankan
+| Folder | Isi |
+|---|---|
+| [`sql/`](sql/) | Skrip PostgreSQL (Supabase), skema **revisi** Desember 2026. Skrip Fase 3 lama di [`sql/fase3/`](sql/fase3/). |
+| [`web/`](web/) | Situs CRUD statis (HTML + JavaScript + supabase-js) yang terhubung langsung ke Supabase. Menggantikan situs Apps Script dan Google Form. |
+
+## Situs web
+
+Alamat: **https://marimoria.github.io/MawriCards/** (di-deploy otomatis oleh GitHub Actions setiap ada perubahan di `web/` pada `main`).
+
+| Halaman | Pengguna | Operasi | Objek database |
+|---|---|---|---|
+| Katalog | Publik | Read + pencarian/filter (MO-17) | `fn_katalog_publik_json`, `fn_promo_publik` |
+| Keranjang & pesan | Publik | Create pesanan (TR-05) | `fn_buat_pesanan` |
+| Cek pesanan | Publik (kode + 4 digit WA) | Read status & tagihan | `fn_cek_pesanan` |
+| Bayar | Publik (kode + 4 digit WA) | Create pembayaran + unggah bukti (TR-09) | bucket `bukti-bayar`, `fn_kirim_pembayaran` |
+| Staf | Login Supabase Auth | Create/Read/Update/Delete 29 tabel, 10 laporan view, aksi alur kerja, peta MO-01..42 | tabel `public`, RLS per peran |
+
+Aksi alur kerja di area staf: konfirmasi stok (`fn_konfirmasi_pesanan`), verifikasi/tolak bukti bayar, isi checkout dengan baris SIAP_CHECKOUT, isi batch dan majukan status batch, isi pengiriman dengan pesanan lunas dan majukan status pengiriman, ubah status/kondisi baris. Aturan bisnis tetap dijaga trigger di database; pesan error `BR-xx` ditampilkan apa adanya.
+
+Keamanan: browser hanya memakai kunci *publishable* (`web/config.js`). Pengunjung tanpa login tidak bisa membaca tabel apa pun selain katalog; semua akses lain lewat RLS dan fungsi `SECURITY DEFINER` yang memeriksa kode pesanan + 4 digit WhatsApp.
+
+Penyiapan sekali:
+1. GitHub: Settings → Pages → Source: **GitHub Actions**.
+2. Supabase: Authentication → URL Configuration → Site URL `https://marimoria.github.io/MawriCards/` (agar tautan konfirmasi email kembali ke situs).
+3. Buka situs → Staf → Daftar akun → konfirmasi email → masuk → **Jadikan saya Owner** (hanya berlaku bila belum ada staf). Staf lain ditambahkan Owner di menu Staf, lalu cukup mendaftar dengan email yang sama.
+4. Isi nomor rekening BCA di `web/config.js` dan taruh gambar QRIS di `web/img/qris.png`.
+
+Menjalankan lokal: `cd web && python3 -m http.server 8000`, lalu buka http://localhost:8000.
+
+## Skrip SQL
+
+Jalankan berurutan dari folder `sql/`:
 
 | Skrip | Isi |
 |---|---|
@@ -19,6 +49,7 @@ Versi di folder utama adalah skema **revisi** (Desember 2026). Skrip Fase 3 lama
 | `09_hak_akses.sql` | GRANT untuk peran API (`anon`, `authenticated`, `service_role`) dan penutupan fungsi internal. |
 | `10_bucket_cron.sql` | Bucket privat `bukti-bayar`, jadwal `pg_cron` pembatalan DP, perbaikan search_path. |
 | `11_MO_queries.sql` | Satu query untuk setiap Management Objective MO-01 sampai MO-42. |
+| `12_situs_web.sql` | RPC untuk situs: `fn_kirim_pembayaran`, `fn_promo_publik`, `fn_katalog_publik_json`, `fn_tautkan_staf`, `fn_klaim_owner`; trigger kaskade dijadikan `SECURITY DEFINER` agar riwayat status dan perubahan status turunan tidak terhalang RLS. |
 
 Skrip 08 (impor pesanan, client, dan pembayaran asli) tidak disertakan karena berisi data pribadi client.
 
