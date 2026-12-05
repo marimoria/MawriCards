@@ -9,11 +9,11 @@ Basis data dan situs web jastip kartu MawriCards, Proyek Basis Data Kelompok 7.
 
 ## Situs web
 
-Alamat: **https://marimoria.github.io/MawriCards/** (di-deploy otomatis oleh GitHub Actions setiap ada perubahan di `web/` pada `main`).
+Alamat: **https://marimoria.github.io/MawriCards/** (di-deploy otomatis oleh GitHub Actions setiap push ke `main`).
 
 | Halaman | Pengguna | Operasi | Objek database |
 |---|---|---|---|
-| Katalog | Publik | Read + pencarian/filter (MO-17) | `fn_katalog_publik_json`, `fn_promo_publik` |
+| Katalog | Publik | Read + pencarian/filter (MO-17) | `fn_katalog_publik_json` (materialized view `mv_katalog_publik`, disegarkan tiap 10 menit), `fn_promo_publik` |
 | Keranjang & pesan | Publik | Create pesanan (TR-05) | `fn_buat_pesanan` |
 | Cek pesanan | Publik (kode + 4 digit WA) | Read status & tagihan | `fn_cek_pesanan` |
 | Bayar | Publik (kode + 4 digit WA) | Create pembayaran + unggah bukti (TR-09) | bucket `bukti-bayar`, `fn_kirim_pembayaran` |
