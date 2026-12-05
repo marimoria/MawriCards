@@ -338,3 +338,266 @@ END $$;
 REVOKE EXECUTE ON FUNCTION fn_perbarui_kurs_live() FROM public, anon;
 GRANT EXECUTE ON FUNCTION fn_perbarui_kurs_live() TO authenticated;
 SELECT cron.schedule('kurs-cny-live', '0 1 * * *', 'SELECT public.fn_perbarui_kurs_live()');   -- 08.00 WIB
+
+-- =====================================================================
+-- revisi_23_email: email otomatis seperti Apps Script (MailApp), lewat API Brevo
+-- =====================================================================
+-- Pengaturan email (OWNER saja). API key disimpan di Supabase Vault dengan nama 'brevo_api_key'.
+CREATE TABLE IF NOT EXISTS pengaturan_email (
+  kunci varchar(30) PRIMARY KEY CHECK (kunci IN ('AKTIF', 'EMAIL_PENGIRIM', 'NAMA_PENGIRIM', 'EMAIL_ADMIN', 'NOTIF_ADMIN', 'URL_SITUS')),
+  nilai text
+);
+INSERT INTO pengaturan_email (kunci, nilai) VALUES
+  ('AKTIF', 'false'), ('EMAIL_PENGIRIM', NULL), ('NAMA_PENGIRIM', 'MawriCards'), ('EMAIL_ADMIN', NULL),
+  ('NOTIF_ADMIN', 'true'), ('URL_SITUS', 'https://marimoria.github.io/MawriCards/')
+ON CONFLICT (kunci) DO NOTHING;
+ALTER TABLE pengaturan_email ENABLE ROW LEVEL SECURITY;
+CREATE POLICY pengaturan_email_owner ON pengaturan_email FOR ALL TO authenticated
+  USING ((SELECT fn_peran_aktif()) = 'OWNER') WITH CHECK ((SELECT fn_peran_aktif()) = 'OWNER');
+GRANT SELECT, UPDATE ON pengaturan_email TO authenticated;
+
+CREATE OR REPLACE FUNCTION fn_email_cfg(p_kunci text) RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS
+$$ SELECT nilai FROM pengaturan_email WHERE kunci = p_kunci $$;
+REVOKE EXECUTE ON FUNCTION fn_email_cfg(text) FROM public, anon, authenticated;
+
+-- Antrian (outbox): isi email dibuat saat dikirim, jadi total pesanan sudah lengkap
+CREATE TABLE IF NOT EXISTS antrian_email (
+  id_email bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  jenis varchar(20) NOT NULL CHECK (jenis IN ('PESANAN_MASUK', 'ORDER_BARU_ADMIN', 'KONFIRMASI', 'BAYAR_MASUK_ADMIN', 'BAYAR_DITERIMA', 'PELUNASAN', 'RINGKASAN_ADMIN', 'UJI')),
+  id_pesanan int REFERENCES pesanan(id_pesanan) ON DELETE CASCADE,
+  id_pembayaran int REFERENCES pembayaran(id_pembayaran) ON DELETE CASCADE,
+  dibuat_pada timestamptz NOT NULL DEFAULT now(),
+  status varchar(10) NOT NULL DEFAULT 'MENUNGGU' CHECK (status IN ('MENUNGGU', 'TERKIRIM', 'GAGAL', 'DILEWATI')),
+  penerima text, subjek text, percobaan int NOT NULL DEFAULT 0, terkirim_pada timestamptz, keterangan text
+);
+CREATE INDEX IF NOT EXISTS idx_antrian_email_status ON antrian_email (status, dibuat_pada);
+ALTER TABLE antrian_email ENABLE ROW LEVEL SECURITY;
+CREATE POLICY antrian_email_baca_owner ON antrian_email FOR SELECT TO authenticated USING ((SELECT fn_peran_aktif()) = 'OWNER');
+GRANT SELECT ON antrian_email TO authenticated;
+
+CREATE OR REPLACE FUNCTION fn_format_rp(n numeric) RETURNS text LANGUAGE sql IMMUTABLE AS
+$$ SELECT 'Rp' || replace(to_char(round(COALESCE(n, 0)), 'FM999G999G999G990'), ',', '.') $$;
+
+-- ---------- pemicu antrian ----------
+CREATE OR REPLACE FUNCTION trg_pesanan_email() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    INSERT INTO antrian_email (jenis, id_pesanan) VALUES ('PESANAN_MASUK', NEW.id_pesanan), ('ORDER_BARU_ADMIN', NEW.id_pesanan);
+  ELSE
+    IF OLD.dikonfirmasi_pada IS NULL AND NEW.dikonfirmasi_pada IS NOT NULL THEN
+      INSERT INTO antrian_email (jenis, id_pesanan) VALUES ('KONFIRMASI', NEW.id_pesanan);
+    END IF;
+    IF OLD.tiba_gudang_pada IS NULL AND NEW.tiba_gudang_pada IS NOT NULL THEN
+      INSERT INTO antrian_email (jenis, id_pesanan) VALUES ('PELUNASAN', NEW.id_pesanan);
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS email_pesanan ON pesanan;
+CREATE TRIGGER email_pesanan AFTER INSERT OR UPDATE OF dikonfirmasi_pada, tiba_gudang_pada ON pesanan
+  FOR EACH ROW EXECUTE FUNCTION trg_pesanan_email();
+
+CREATE OR REPLACE FUNCTION trg_pembayaran_email() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    INSERT INTO antrian_email (jenis, id_pesanan, id_pembayaran) VALUES ('BAYAR_MASUK_ADMIN', NEW.id_pesanan, NEW.id_pembayaran);
+  ELSIF NEW.status_verifikasi = 'TERVERIFIKASI' AND OLD.status_verifikasi IS DISTINCT FROM 'TERVERIFIKASI' THEN
+    INSERT INTO antrian_email (jenis, id_pesanan, id_pembayaran) VALUES ('BAYAR_DITERIMA', NEW.id_pesanan, NEW.id_pembayaran);
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS email_pembayaran ON pembayaran;
+CREATE TRIGGER email_pembayaran AFTER INSERT OR UPDATE OF status_verifikasi ON pembayaran
+  FOR EACH ROW EXECUTE FUNCTION trg_pembayaran_email();
+
+-- ---------- isi email ----------
+CREATE OR REPLACE FUNCTION fn_isi_email(a antrian_email, OUT penerima text, OUT subjek text, OUT teks text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  p record; b record; d record; x record;
+  situs text := COALESCE(fn_email_cfg('URL_SITUS'), '');
+  admin text := CASE WHEN fn_email_cfg('NOTIF_ADMIN') = 'true' THEN NULLIF(trim(fn_email_cfg('EMAIL_ADMIN')), '') END;
+  wa4 text; lunas boolean; daftar text := ''; habis text := ''; n int := 0;
+BEGIN
+  IF a.id_pesanan IS NOT NULL THEN
+    SELECT * INTO p FROM v_pesanan_lengkap WHERE id_pesanan = a.id_pesanan;
+    wa4 := right(p.no_whatsapp, 4);
+  END IF;
+  IF a.id_pembayaran IS NOT NULL THEN SELECT * INTO b FROM pembayaran WHERE id_pembayaran = a.id_pembayaran; END IF;
+
+  IF a.jenis = 'PESANAN_MASUK' THEN
+    penerima := p.email; subjek := 'Pesanan MawriCards ' || p.kode_pesanan || ' diterima';
+    teks := 'Halo ' || p.username_tiktok || '! Pesananmu sudah masuk dengan Order ID ' || p.kode_pesanan || E'.\n\n'
+      || E'JANGAN transfer dulu ya. Admin cek stok kartunya dulu, lalu kirim total + link pembayaran lewat WhatsApp dan email ini.\n\n'
+      || 'Estimasi total: ' || fn_format_rp(p.total_tagihan) || E' (bisa berubah kalau ada kartu yang sudah habis).\n\n'
+      || 'Cek status pesanan: ' || situs || '#/cek?kode=' || p.kode_pesanan || '&wa=' || wa4;
+
+  ELSIF a.jenis = 'ORDER_BARU_ADMIN' THEN
+    penerima := admin; subjek := '[MawriCards] Order baru ' || p.kode_pesanan || ' dari ' || p.username_tiktok || ': cek stok';
+    FOR x IN SELECT * FROM v_item_pesanan WHERE id_pesanan = a.id_pesanan ORDER BY no_baris LOOP
+      daftar := daftar || E'\n• ' || CASE WHEN x.kode_produk = 'CUSTOM' THEN 'CUSTOM ¥' || x.harga_rmb_custom || E'\n   ' || x.link_produk
+        ELSE x.kode_produk || ' ' || x.nama_produk || ' (' || COALESCE(x.nama_toko, '-') || E')\n   ' || COALESCE(x.link_produk, '') END || ' x' || x.qty;
+    END LOOP;
+    teks := 'Order ID: ' || p.kode_pesanan || E'\nUsername: ' || p.username_tiktok || ' (sumber ' || p.sumber || E')\n'
+      || 'Estimasi total: ' || fn_format_rp(p.total_tagihan) || ', DP: ' || fn_format_rp(p.dp_minimum) || E'\n\nCEK STOK:' || daftar
+      || CASE WHEN p.catatan IS NOT NULL THEN E'\n\nCatatan: ' || p.catatan ELSE '' END
+      || E'\n\nLangkah: batalkan kartu yang habis, lalu klik "Konfirmasi stok" di detail pesanan:\n' || situs || '#/staf/t/pesanan';
+
+  ELSIF a.jenis = 'KONFIRMASI' THEN
+    penerima := p.email;
+    FOR x IN SELECT * FROM v_item_pesanan WHERE id_pesanan = a.id_pesanan ORDER BY no_baris LOOP
+      IF x.status = 'DIBATALKAN' THEN habis := habis || E'\n• ' || x.kode_produk || ' ' || x.nama_produk;
+      ELSIF x.status <> 'DIREFUND' THEN
+        n := n + 1;
+        daftar := daftar || E'\n• ' || CASE WHEN x.kode_produk = 'CUSTOM' THEN 'Custom CO' ELSE x.kode_produk || ' ' || x.nama_produk END
+          || ' x' || x.qty || ' = ' || fn_format_rp(x.subtotal) || CASE WHEN x.nama_promo IS NOT NULL THEN ' (harga promo)' ELSE '' END
+          || CASE WHEN x.wajib_lunas THEN ' (bayar lunas)' ELSE '' END;
+      END IF;
+    END LOOP;
+    IF n = 0 THEN
+      subjek := 'Pesanan ' || p.kode_pesanan || ': kartu sudah habis';
+      teks := 'Halo ' || p.username_tiktok || '! Maaf banget, semua kartu di pesanan MawriCards ' || p.kode_pesanan || E' ternyata sudah habis.\n'
+        || habis || E'\n\nKamu belum perlu bayar apa-apa. Kalau mau, aku bisa bantu carikan kartu lain ya.';
+    ELSE
+      lunas := p.dp_minimum >= p.total_tagihan;
+      subjek := 'Pesanan ' || p.kode_pesanan || ' dikonfirmasi: silakan bayar';
+      teks := 'Halo ' || p.username_tiktok || E'! Pesanan MawriCards kamu sudah dicek.\nOrder ID: ' || p.kode_pesanan || E'\n\nTersedia:' || daftar
+        || CASE WHEN habis <> '' THEN E'\n\nSudah habis (tidak ditagih):' || habis ELSE '' END
+        || E'\n\nSubtotal: ' || fn_format_rp(p.subtotal)
+        || CASE WHEN p.diskon_referral > 0 THEN E'\nDiskon referral: -' || fn_format_rp(p.diskon_referral) ELSE '' END
+        || E'\nTotal: ' || fn_format_rp(p.total_tagihan)
+        || E'\nBayar sekarang ' || CASE WHEN lunas THEN '(lunas)' ELSE '(DP minimum)' END || ': ' || fn_format_rp(p.dp_minimum)
+        || CASE WHEN lunas THEN '' ELSE E'\nSisanya ' || fn_format_rp(p.total_tagihan - p.dp_minimum) || ' dilunasi setelah kartu tiba di gudang Indonesia.' END
+        || E'\n\nBayar lewat QRIS atau transfer, lalu kirim bukti di sini (Order ID sudah terisi):\n'
+        || situs || '#/bayar?kode=' || p.kode_pesanan || '&wa=' || wa4 || '&jenis=' || CASE WHEN lunas THEN 'PELUNASAN' ELSE 'DP' END || '&nominal=' || round(p.dp_minimum)
+        || CASE WHEN p.batas_bayar_dp IS NOT NULL THEN E'\n\nBatas bayar: ' || to_char(p.batas_bayar_dp AT TIME ZONE 'Asia/Jakarta', 'DD-MM-YYYY HH24:MI') || ' WIB. Lewat dari itu pesanan bisa dibatalkan ya.' ELSE '' END;
+    END IF;
+
+  ELSIF a.jenis = 'BAYAR_MASUK_ADMIN' THEN
+    penerima := admin; subjek := '[MawriCards] Pembayaran masuk: ' || p.kode_pesanan || ' ' || fn_format_rp(b.nominal) || ' (' || b.jenis || ')';
+    teks := 'Order ID: ' || p.kode_pesanan || E'\nUsername: ' || p.username_tiktok || E'\nJenis: ' || b.jenis || E'\nNominal: ' || fn_format_rp(b.nominal)
+      || E'\nMetode: ' || COALESCE(b.metode, '-') || E'\nPengirim: ' || COALESCE(b.nama_pengirim, '-')
+      || E'\n\nCek bukti lalu klik Verifikasi:\n' || situs || '#/staf/t/pembayaran';
+
+  ELSIF a.jenis = 'BAYAR_DITERIMA' THEN
+    penerima := p.email; subjek := 'Pembayaran ' || p.kode_pesanan || ' diterima';
+    teks := 'Halo ' || p.username_tiktok || '! Pembayaran ' || b.jenis || ' sebesar ' || fn_format_rp(b.nominal) || ' untuk pesanan ' || p.kode_pesanan
+      || E' sudah kami terima. Terima kasih!\n\n'
+      || CASE WHEN p.sisa_tagihan > 0 THEN 'Sisa tagihan: ' || fn_format_rp(p.sisa_tagihan) || ', dibayar setelah kartu tiba di gudang Indonesia. Kami kabari lagi ya.'
+         ELSE 'Pesanan sudah LUNAS. Link Shopee untuk ongkir dikirim setelah kartu siap dikirim.' END
+      || E'\n\nCek status pesanan: ' || situs || '#/cek?kode=' || p.kode_pesanan || '&wa=' || wa4;
+
+  ELSIF a.jenis = 'PELUNASAN' THEN
+    IF p.sisa_tagihan <= 0 THEN RETURN; END IF;     -- sudah lunas: tidak perlu tagihan
+    penerima := p.email; subjek := 'Pesanan ' || p.kode_pesanan || ' tiba di gudang Indonesia: tagihan pelunasan';
+    teks := 'Halo ' || p.username_tiktok || '! Kartu pesanan MawriCards ' || p.kode_pesanan || E' sudah tiba di gudang Indonesia.\n\n'
+      || 'Total: ' || fn_format_rp(p.total_tagihan) || E'\nSudah dibayar: ' || fn_format_rp(p.dibayar)
+      || CASE WHEN p.denda > 0 THEN E'\nDenda telat: ' || fn_format_rp(p.denda) ELSE '' END
+      || E'\nSisa pelunasan: ' || fn_format_rp(p.sisa_tagihan)
+      || CASE WHEN p.batas_pelunasan IS NOT NULL THEN E'\nBatas pelunasan: ' || to_char(p.batas_pelunasan, 'DD-MM-YYYY') || ' (lewat dari itu ada denda per hari).' ELSE '' END
+      || E'\n\nKirim bukti transfer di sini:\n' || situs || '#/bayar?kode=' || p.kode_pesanan || '&wa=' || wa4 || '&jenis=PELUNASAN&nominal=' || round(p.sisa_tagihan)
+      || E'\n\nSetelah lunas, kami kirim link Shopee untuk ongkir ke rumahmu ya.';
+
+  ELSIF a.jenis = 'RINGKASAN_ADMIN' THEN
+    penerima := admin; subjek := '[MawriCards] Ringkasan harian ' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'DD-MM-YYYY');
+    SELECT * INTO d FROM v_dashboard;
+    SELECT string_agg(kode_pesanan || ' (' || username_tiktok || ')', ', ') INTO daftar FROM v_pesanan_lengkap WHERE progres_pesanan = 'MENUNGGU_KONFIRMASI';
+    SELECT string_agg(kode_pesanan || ' (' || username_tiktok || ')', ', ') INTO habis FROM v_pesanan_lengkap
+      WHERE progres_pesanan = 'MENUNGGU_PEMBAYARAN' AND batas_bayar_dp < now() AND dibayar <= 0;
+    teks := 'Pesanan berjalan: ' || d.pesanan_berjalan || E'\nMenunggu konfirmasi stok: ' || COALESCE(daftar, '-')
+      || E'\nPembayaran belum dicek: ' || d.pembayaran_belum_dicek || E'\nLewat batas bayar DP: ' || COALESCE(habis, '-')
+      || E'\nKartu siap checkout: ' || d.kartu_siap_checkout || E'\nPesanan siap kirim: ' || d.pesanan_siap_kirim
+      || E'\n\nOmzet: ' || fn_format_rp(d.omzet) || E'\nDana masuk: ' || fn_format_rp(d.dana_masuk) || E'\nSisa tagihan: ' || fn_format_rp(d.sisa_tagihan)
+      || E'\n\nDashboard: ' || situs || '#/staf';
+    IF COALESCE(daftar, habis) IS NULL AND d.pembayaran_belum_dicek = 0 AND d.kartu_siap_checkout = 0 AND d.pesanan_siap_kirim = 0 THEN
+      penerima := NULL;   -- tidak ada yang perlu dikerjakan: tidak kirim
+    END IF;
+
+  ELSIF a.jenis = 'UJI' THEN
+    penerima := admin; subjek := '[MawriCards] Email uji';
+    teks := E'Email otomatis MawriCards sudah tersambung.\n\nDashboard: ' || situs || '#/staf';
+  END IF;
+  penerima := NULLIF(trim(penerima), '');
+END $$;
+REVOKE EXECUTE ON FUNCTION fn_isi_email(antrian_email) FROM public, anon, authenticated;
+
+-- ---------- pengirim (pg_cron tiap menit) ----------
+CREATE OR REPLACE FUNCTION fn_kirim_antrian_email(p_maks int DEFAULT 20) RETURNS int
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions SET statement_timeout = '55s' AS $$
+DECLARE a antrian_email; isi record; kunci text; res record; html text; n int := 0;
+BEGIN
+  IF COALESCE(fn_email_cfg('AKTIF'), 'false') <> 'true' THEN RETURN 0; END IF;
+  SELECT decrypted_secret INTO kunci FROM vault.decrypted_secrets WHERE name = 'brevo_api_key' LIMIT 1;
+  IF kunci IS NULL OR fn_email_cfg('EMAIL_PENGIRIM') IS NULL THEN RETURN 0; END IF;
+  -- antrian lama (mis. dari sebelum email diaktifkan) tidak dikirim
+  UPDATE antrian_email SET status = 'DILEWATI', keterangan = 'Lebih dari 1 hari di antrian'
+   WHERE status = 'MENUNGGU' AND dibuat_pada < now() - interval '1 day';
+  PERFORM http_set_curlopt('CURLOPT_TIMEOUT', '10');
+  FOR a IN SELECT * FROM antrian_email WHERE status = 'MENUNGGU' AND dibuat_pada < now() - interval '20 seconds'
+            ORDER BY id_email LIMIT p_maks FOR UPDATE SKIP LOCKED LOOP
+    SELECT * INTO isi FROM fn_isi_email(a);
+    IF isi.penerima IS NULL OR isi.teks IS NULL THEN
+      UPDATE antrian_email SET status = 'DILEWATI', keterangan = 'Tidak ada alamat email atau tidak perlu dikirim' WHERE id_email = a.id_email;
+      CONTINUE;
+    END IF;
+    html := '<div style="font-family:Arial,sans-serif;font-size:14px;color:#262626;line-height:1.5">'
+      || regexp_replace(replace(replace(replace(isi.teks, '&', '&amp;'), '<', '&lt;'), E'\n', '<br>'), '(https?://[^\s<]+)', '<a href="\1">\1</a>', 'g') || '</div>';
+    BEGIN
+      SELECT * INTO res FROM http(('POST', 'https://api.brevo.com/v3/smtp/email', ARRAY[http_header('api-key', kunci), http_header('accept', 'application/json')],
+        'application/json', jsonb_build_object(
+          'sender', jsonb_build_object('name', COALESCE(fn_email_cfg('NAMA_PENGIRIM'), 'MawriCards'), 'email', fn_email_cfg('EMAIL_PENGIRIM')),
+          'to', jsonb_build_array(jsonb_build_object('email', isi.penerima)),
+          'subject', isi.subjek, 'textContent', isi.teks, 'htmlContent', html)::text)::http_request);
+      IF res.status BETWEEN 200 AND 299 THEN
+        UPDATE antrian_email SET status = 'TERKIRIM', terkirim_pada = now(), penerima = isi.penerima, subjek = isi.subjek, percobaan = percobaan + 1, keterangan = NULL
+         WHERE id_email = a.id_email;
+        n := n + 1;
+      ELSE
+        UPDATE antrian_email SET percobaan = percobaan + 1, penerima = isi.penerima, subjek = isi.subjek, keterangan = 'HTTP ' || res.status || ': ' || left(res.content, 300),
+               status = CASE WHEN percobaan + 1 >= 3 THEN 'GAGAL' ELSE 'MENUNGGU' END WHERE id_email = a.id_email;
+      END IF;
+    EXCEPTION WHEN OTHERS THEN
+      UPDATE antrian_email SET percobaan = percobaan + 1, keterangan = left(SQLERRM, 300),
+             status = CASE WHEN percobaan + 1 >= 3 THEN 'GAGAL' ELSE 'MENUNGGU' END WHERE id_email = a.id_email;
+    END;
+  END LOOP;
+  RETURN n;
+END $$;
+REVOKE EXECUTE ON FUNCTION fn_kirim_antrian_email(int) FROM public, anon, authenticated;
+
+-- Tombol staf: simpan API key Brevo ke Vault + kirim email uji (OWNER saja)
+CREATE OR REPLACE FUNCTION fn_simpan_kunci_email(p_kunci text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE v uuid;
+BEGIN
+  IF fn_peran_aktif() IS DISTINCT FROM 'OWNER' THEN RAISE EXCEPTION 'Hanya Owner yang dapat mengubah API key email'; END IF;
+  IF NULLIF(trim(p_kunci), '') IS NULL THEN RAISE EXCEPTION 'API key kosong'; END IF;
+  SELECT id INTO v FROM vault.secrets WHERE name = 'brevo_api_key';
+  IF v IS NULL THEN PERFORM vault.create_secret(trim(p_kunci), 'brevo_api_key', 'API key Brevo untuk email MawriCards');
+  ELSE PERFORM vault.update_secret(v, trim(p_kunci)); END IF;
+END $$;
+REVOKE EXECUTE ON FUNCTION fn_simpan_kunci_email(text) FROM public, anon;
+GRANT EXECUTE ON FUNCTION fn_simpan_kunci_email(text) TO authenticated;
+
+CREATE OR REPLACE FUNCTION fn_status_email() RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF fn_peran_aktif() IS DISTINCT FROM 'OWNER' THEN RAISE EXCEPTION 'Hanya Owner'; END IF;
+  RETURN jsonb_build_object('ada_kunci', EXISTS (SELECT 1 FROM vault.secrets WHERE name = 'brevo_api_key'));
+END $$;
+REVOKE EXECUTE ON FUNCTION fn_status_email() FROM public, anon;
+GRANT EXECUTE ON FUNCTION fn_status_email() TO authenticated;
+
+CREATE OR REPLACE FUNCTION fn_email_uji() RETURNS int
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF fn_peran_aktif() IS DISTINCT FROM 'OWNER' THEN RAISE EXCEPTION 'Hanya Owner'; END IF;
+  IF COALESCE(fn_email_cfg('AKTIF'), 'false') <> 'true' THEN RAISE EXCEPTION 'Aktifkan email dulu'; END IF;
+  INSERT INTO antrian_email (jenis, dibuat_pada) VALUES ('UJI', now() - interval '1 minute');
+  RETURN fn_kirim_antrian_email(5);
+END $$;
+REVOKE EXECUTE ON FUNCTION fn_email_uji() FROM public, anon;
+GRANT EXECUTE ON FUNCTION fn_email_uji() TO authenticated;
+
+SELECT cron.schedule('kirim-email', '* * * * *', 'SELECT public.fn_kirim_antrian_email()');
+SELECT cron.schedule('ringkasan-harian-email', '0 1 * * *', $c$INSERT INTO public.antrian_email (jenis) VALUES ('RINGKASAN_ADMIN')$c$);

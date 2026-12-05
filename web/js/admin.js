@@ -85,6 +85,7 @@ export async function halamanStaf(sisa = []) {
   if (jenis === 'l' && LAPORAN[kunci]) return layarLaporan(isi, kunci);
   if (jenis === 'antrian') return layarAntrian(isi);
   if (jenis === 'mo') return layarMO(isi);
+  if (jenis === 'email') return layarEmail(isi);
   return layarDashboard(isi);
 }
 
@@ -788,6 +789,62 @@ async function layarAntrian(isi) {
 function tabelAksi(rows, kolom, aksi) {
   return h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, kolom.map(([, l, t]) => h('th', { class: kelasNum(t) }, l)), h('th', {}))),
     h('tbody', {}, rows.map(r => h('tr', {}, kolom.map(([k, , t]) => h('td', { class: kelasNum(t) }, tampil(t, r[k]))), h('td', { class: 'act' }, aksi(r)))))));
+}
+
+// ======================= EMAIL OTOMATIS =======================
+// Pengganti MailApp di Apps Script: antrian_email diisi trigger database, dikirim pg_cron tiap menit lewat API Brevo.
+async function layarEmail(isi) {
+  ganti(isi, h('h1', {}, 'Email otomatis'), h('div', { class: 'loading' }, 'Memuat…'));
+  const [cfg, st, log] = await Promise.all([
+    sb.from('pengaturan_email').select('*'),
+    sb.rpc('fn_status_email'),
+    sb.from('antrian_email').select('*, pesanan(kode_pesanan)').order('id_email', { ascending: false }).limit(50)
+  ]);
+  if (cfg.error) return ganti(isi, h('h1', {}, 'Email otomatis'), h('div', { class: 'notice warn' }, 'Hanya Owner yang dapat mengatur email. ', pesanError(cfg.error)));
+  const v = Object.fromEntries(cfg.data.map(r => [r.kunci, r.nilai]));
+  const f = {
+    AKTIF: h('input', { type: 'checkbox', checked: v.AKTIF === 'true' }),
+    NOTIF_ADMIN: h('input', { type: 'checkbox', checked: v.NOTIF_ADMIN === 'true' }),
+    EMAIL_PENGIRIM: h('input', { type: 'email', value: v.EMAIL_PENGIRIM || '', placeholder: 'email pengirim yang sudah diverifikasi di Brevo' }),
+    NAMA_PENGIRIM: h('input', { value: v.NAMA_PENGIRIM || '' }),
+    EMAIL_ADMIN: h('input', { type: 'email', value: v.EMAIL_ADMIN || '', placeholder: 'email kamu untuk notifikasi order & pembayaran' }),
+    URL_SITUS: h('input', { type: 'url', value: v.URL_SITUS || '' })
+  };
+  const kunci = h('input', { type: 'password', placeholder: st.data?.ada_kunci ? 'sudah tersimpan (isi untuk mengganti)' : 'xkeysib-…', autocomplete: 'off' });
+  const fld = (l, el, hint) => h('div', {}, h('label', {}, l, hint ? h('span', { class: 'hint' }, ' ' + hint) : ''), el);
+  const simpan = async () => {
+    if (kunci.value.trim()) {
+      const { error } = await sb.rpc('fn_simpan_kunci_email', { p_kunci: kunci.value.trim() });
+      if (error) return gagal(error);
+    }
+    for (const [k, el] of Object.entries(f)) {
+      const nilai = el.type === 'checkbox' ? String(el.checked) : (el.value.trim() || null);
+      const { error } = await sb.from('pengaturan_email').update({ nilai }).eq('kunci', k);
+      if (error) return gagal(error);
+    }
+    toast('Pengaturan email tersimpan'); layarEmail(isi);
+  };
+  const uji = async e => {
+    e.target.disabled = true;
+    const { data, error } = await sb.rpc('fn_email_uji');
+    e.target.disabled = false;
+    if (error) return gagal(error);
+    toast(data ? 'Email uji terkirim ke email admin' : 'Email uji belum terkirim, lihat log di bawah', !data); layarEmail(isi);
+  };
+  ganti(isi, h('h1', {}, 'Email otomatis'),
+    h('p', { class: 'sub' }, 'Pengganti email dari Apps Script. Pelanggan yang mengisi email dapat: pesanan diterima, konfirmasi + link bayar, pembayaran diterima, dan tagihan pelunasan. Kamu dapat: order baru, pembayaran masuk, dan ringkasan harian 08.00 WIB.'),
+    !st.data?.ada_kunci ? h('div', { class: 'notice warn' }, 'Belum ada API key. Daftar gratis di brevo.com (300 email/hari), verifikasi email pengirim di Senders, lalu buat API key di SMTP & API dan tempel di bawah.') : null,
+    h('div', { class: 'card' },
+      h('div', { class: 'grid2' },
+        fld('API key Brevo', kunci, '(disimpan terenkripsi di Supabase Vault)'), fld('URL situs', f.URL_SITUS, '(untuk link di email)'),
+        fld('Email pengirim', f.EMAIL_PENGIRIM), fld('Nama pengirim', f.NAMA_PENGIRIM),
+        fld('Email admin', f.EMAIL_ADMIN),
+        h('div', {}, h('label', {}, f.AKTIF, ' Kirim email otomatis'), h('label', {}, f.NOTIF_ADMIN, ' Kirim notifikasi ke email admin'))),
+      h('div', { class: 'actions' }, h('button', { class: 'btn soft', onclick: uji }, 'Kirim email uji'), h('button', { class: 'btn', onclick: simpan }, 'Simpan'))),
+    h('h2', {}, 'Log 50 email terakhir'),
+    log.error ? h('div', { class: 'notice bad' }, pesanError(log.error)) :
+      tabelSederhana(log.data.map(r => ({ ...r, kode: r.pesanan?.kode_pesanan })),
+        [['dibuat_pada', 'Waktu', 'waktu'], ['jenis', 'Jenis', 'enum'], ['kode', 'Pesanan'], ['penerima', 'Penerima'], ['subjek', 'Subjek'], ['status', 'Status', 'enum'], ['keterangan', 'Keterangan']]));
 }
 
 function layarMO(isi) {

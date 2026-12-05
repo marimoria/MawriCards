@@ -235,7 +235,7 @@ export const LAPORAN = {
 
 // ---------- menu samping ----------
 export const MENU = [
-  ['Ringkasan', [['dashboard', 'Dashboard', 'MO-35'], ['antrian', 'Antrian kerja', ''], ['mo', 'Peta MO-01..42', '']]],
+  ['Ringkasan', [['dashboard', 'Dashboard', 'MO-35'], ['antrian', 'Antrian kerja', ''], ['email', 'Email otomatis', ''], ['mo', 'Peta MO-01..42', '']]],
   ['Pesanan', [['t/pesanan', 'Pesanan'], ['t/baris_pesanan', 'Item pesanan'], ['t/pembayaran', 'Pembayaran'], ['t/refund', 'Refund'], ['l/tagihan', 'Tagihan']]],
   ['Client & referral', [['t/client', 'Client'], ['t/akun_shopee', 'Akun Shopee'], ['t/kode_referral', 'Kode referral'], ['t/voucher_referral', 'Voucher referral'], ['l/kode_status', 'Status kode'], ['t/event_referral', 'Event referral']]],
   ['Katalog', [['t/penawaran', 'Penawaran'], ['t/produk', 'Produk'], ['t/produk_karakter', 'Karakter produk'], ['t/rarity', 'Rarity'], ['t/seri', 'Seri'], ['t/karakter', 'Karakter'], ['t/toko', 'Toko'], ['t/harga_pasar', 'Harga pasar'], ['t/promo', 'Promo'], ['t/promo_item', 'Item promo'], ['l/promo_sisa', 'Sisa promo']]],
