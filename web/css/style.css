@@ -100,6 +100,17 @@ textarea { min-height: 70px; resize: vertical; }
 .pcard .meta { font-size: .75rem; color: var(--muted); }
 .pcard .price { font-weight: 700; color: var(--brand); margin-top: auto; }
 .pcard .price s { color: var(--muted); font-weight: 400; font-size: .8rem; margin-right: .3rem; }
+@media (max-width: 560px) {
+  main { padding: 1rem .75rem; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+  .pcard .body { padding: .5rem .55rem .6rem; }
+  .pcard .name { font-size: .8rem; }
+  .pcard .meta { font-size: .7rem; }
+  .pcard .btn { width: 100%; }
+  .filters select, .filters input { min-width: 0; font-size: .9rem; }
+}
+@media (max-width: 300px) { .cards { grid-template-columns: 1fr; } }
+.pcard .name, .pcard .meta { overflow-wrap: anywhere; }
 .pager { display: flex; justify-content: center; align-items: center; gap: .75rem; margin: 1.25rem 0; }
 
 .pill { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .72rem; font-weight: 600; background: var(--brand-soft); color: var(--brand); white-space: nowrap; }
