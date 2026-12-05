@@ -51,6 +51,7 @@ Jalankan berurutan dari folder `sql/`:
 | `11_MO_queries.sql` | Satu query untuk setiap Management Objective MO-01 sampai MO-42. |
 | `12_situs_web.sql` | Semua perubahan untuk situs (revisi 13-23): RPC publik dan staf, trigger kaskade `SECURITY DEFINER`, cache katalog, view seperti tab Google Sheets (Pesanan, Item, Beranda, Kode Referral), pesanan manual, kurs CNY live, dan email otomatis (Brevo). |
 | `13_uji_pengujian.sql` | Bukti pengujian yang bisa dijalankan ulang di SQL Editor: `uji.alur_valid()` (alur pesanan benar diterima) dan `uji.aturan_ditolak()` (pelanggaran BR-22, BR-14, BR-15, BR-60 ditolak). Semua data uji di-rollback. |
+| `13_uji_pengujian_skrip.sql` | Skrip uji biasa (BEGIN ... ROLLBACK) yang ditampilkan di slide pengujian: 1 alur valid + 4 pelanggaran (BR-22, BR-14, BR-15, BR-60). Bukan migrasi. |
 
 Folder [`sql/alternatif/`](sql/alternatif/) berisi `07_import_katalog_http.sql`, cara lain menjalankan 07: mengambil CSV katalog langsung dari Google Sheets lewat ekstensi `http`. Cukup pilih salah satu.
 
