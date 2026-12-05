@@ -292,6 +292,13 @@ async function layarTabel(isi, kunci) {
     h('div', { class: 'mo' }, spec.mo), h('h1', {}, spec.judul),
     spec.info ? h('p', { class: 'sub' }, spec.info) : null,
     h('div', { class: 'toolbar' }, spec.cari ? cari : null, filterEl, h('span', { class: 'spacer' }), info, pager,
+      kunci === 'penawaran' ? h('button', { class: 'btn soft', title: 'Katalog publik diperbarui otomatis tiap 10 menit', onclick: async e => {
+        e.target.disabled = true;
+        const { data, error } = await sb.rpc('fn_segarkan_katalog');
+        e.target.disabled = false;
+        if (error) return gagal(error);
+        toast(`Katalog publik diperbarui (${data} kartu)`);
+      } }, 'Segarkan katalog') : null,
       h('button', { class: 'btn', onclick: () => formTabel(kunci, null, {}, muat) }, '+ Tambah')),
     h('div', { class: 'tbl-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, kolomList.map(c => h('th', { class: kelasNum(c.t) }, c.l)), h('th', {}))), tbody)));

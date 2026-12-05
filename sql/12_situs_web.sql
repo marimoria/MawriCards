@@ -87,3 +87,33 @@ ALTER FUNCTION trg_refund_br36_status() SECURITY DEFINER;
 ALTER FUNCTION trg_pesanan_br48() SECURITY DEFINER;
 ALTER FUNCTION trg_pesanan_br49() SECURITY DEFINER;
 COMMIT;
+
+-- Katalog publik dari materialized view (migrasi revisi_16_katalog_cache).
+-- fn_harga_saran dihitung per listing sehingga katalog lengkap butuh ~4 detik, melewati statement_timeout anon (3 detik).
+-- Materialized view disegarkan pg_cron tiap 10 menit, atau segera lewat tombol "Segarkan katalog" (fn_segarkan_katalog).
+BEGIN;
+CREATE MATERIALIZED VIEW mv_katalog_publik AS SELECT * FROM fn_katalog_publik();
+CREATE UNIQUE INDEX idx_mv_katalog_publik_kode ON mv_katalog_publik (kode_produk);
+REVOKE ALL ON mv_katalog_publik FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION fn_katalog_publik_json() RETURNS JSONB
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT COALESCE(jsonb_agg(to_jsonb(k) ORDER BY k.nama_produk), '[]'::jsonb) FROM mv_katalog_publik k
+$$;
+
+CREATE OR REPLACE FUNCTION fn_segarkan_katalog() RETURNS INT
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public SET statement_timeout = '60s' AS $$
+DECLARE n INT;
+BEGIN
+    IF auth.uid() IS NOT NULL AND COALESCE(fn_peran_aktif(),'') NOT IN ('OWNER','PROCUREMENT') THEN
+        RAISE EXCEPTION 'Hanya Owner atau Procurement yang dapat menyegarkan katalog';
+    END IF;
+    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_katalog_publik;
+    SELECT count(*) INTO n FROM mv_katalog_publik;
+    RETURN n;
+END $$;
+REVOKE EXECUTE ON FUNCTION fn_segarkan_katalog FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION fn_segarkan_katalog TO authenticated;
+
+SELECT cron.schedule('segarkan-katalog', '*/10 * * * *', $$REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_katalog_publik$$);
+COMMIT;
