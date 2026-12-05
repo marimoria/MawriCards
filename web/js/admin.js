@@ -1,6 +1,6 @@
 // admin.js — area staf (Supabase Auth): dashboard, antrian kerja, CRUD semua tabel, aksi alur kerja, laporan, peta MO.
 import { sb, h, mount, ganti, rp, tgl, pill, label, toast, gagal, pesanError, modal, tutupModal, konfirmasi } from './core.js';
-import { TABEL, LAPORAN, MENU, PETA_MO, ENUM } from './skema.js';
+import { TABEL, LAPORAN, TAB_STAF, PETA_MO, ENUM } from './skema.js';
 import { pesanPromoGrup, pesanReferral, pesanKonfirmasi, pesanPelunasan, pesanTerimaBayar, pesanKirim, bukaPesan, dataPesan, nomorWa } from './wa.js';
 
 const C = window.MAWRI_CONFIG;
@@ -68,18 +68,43 @@ function layarBelumStaf() {
 async function keluar() { await sb.auth.signOut(); sesi = null; location.hash = '#/staf'; halamanStaf([]); }
 
 // ======================= LAYOUT =======================
+// Seperti Google Sheets: satu baris tab utama mengikuti alur kerja, lalu sub-tab untuk tabel pendukung tab itu.
+// Rute: #/staf/<id tab> (sub-tab pertama) atau #/staf/<rute sub-tab> (mis. #/staf/t/refund). Rute lama tetap jalan.
+function cariTab(rute) {
+  const byId = TAB_STAF.find(([id]) => id === rute);
+  if (byId) return [byId, byId[2][0][0]];
+  const t = TAB_STAF.find(([, , subs]) => subs.some(([r]) => r === rute));
+  return t ? [t, rute] : [TAB_STAF[0], 'dashboard'];
+}
+async function lencanaTab(el) {        // angka kecil di tab: pekerjaan yang menunggu
+  const [d, k] = await Promise.all([
+    sb.from('v_dashboard').select('pembayaran_belum_dicek,kartu_siap_checkout,pesanan_siap_kirim').maybeSingle(),
+    sb.from('v_pesanan_tagihan').select('id_pesanan', { count: 'exact', head: true }).eq('progres_pesanan', 'MENUNGGU_KONFIRMASI')
+  ]);
+  const n = { pesanan: k.count, pembayaran: d.data?.pembayaran_belum_dicek, item: d.data?.kartu_siap_checkout, pengiriman: d.data?.pesanan_siap_kirim };
+  for (const [id, v] of Object.entries(n)) {
+    const a = el.querySelector(`[data-tab="${id}"]`);
+    if (a && Number(v) > 0) a.append(h('span', { class: 'badge' }, v));
+  }
+}
 export async function halamanStaf(sisa = []) {
+  document.querySelector('main')?.classList.add('lebar');
   mount(h('div', { class: 'loading' }, 'Memeriksa sesi…'));
   const s = await cekSesi();
   if (!s) return layarLogin();
   if (!s.peran) return layarBelumStaf();
-  const rute = sisa.join('/') || 'dashboard';
-  const isi = h('div');
-  const side = h('aside', { class: 'side' },
-    h('div', { class: 'who' }, h('b', {}, s.nama), h('br'), pill(s.peran), ' ', h('a', { href: '#/staf', onclick: e => { e.preventDefault(); keluar(); } }, 'keluar')),
-    MENU.map(([grp, items]) => [h('div', { class: 'grp' }, grp),
-      items.map(([r, l]) => h('a', { href: '#/staf/' + r, class: r === rute ? 'active' : '' }, l))]));
-  mount(h('div', { class: 'admin' }, side, isi));
+  const [[idTab, , subs], rute] = cariTab(sisa.join('/') || 'beranda');
+  const isi = h('div', { class: 'staf-isi' });
+  const tabs = h('nav', { class: 'sheet-tabs' }, TAB_STAF.map(([id, l, sb2]) =>
+    h('a', { href: '#/staf/' + id, 'data-tab': id, class: id === idTab ? 'active' : '' }, l)));
+  mount(h('div', { class: 'staf' },
+    h('div', { class: 'staf-atas' }, tabs),
+    h('div', { class: 'sub-baris' },
+      h('nav', { class: 'sub-tabs' }, subs.map(([r, l]) => h('a', { href: '#/staf/' + r, class: r === rute ? 'active' : '' }, l))),
+      h('div', { class: 'who small' }, h('b', {}, s.nama), ' ', pill(s.peran), ' ', h('a', { href: '#/staf', onclick: e => { e.preventDefault(); keluar(); } }, 'keluar'))),
+    isi));
+  lencanaTab(tabs).catch(() => {});
+  tabs.querySelector('.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   const [jenis, kunci] = rute.split('/');
   if (jenis === 't' && TABEL[kunci]) return layarTabel(isi, kunci);
   if (jenis === 'l' && LAPORAN[kunci]) return layarLaporan(isi, kunci);
