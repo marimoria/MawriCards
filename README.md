@@ -49,9 +49,25 @@ Jalankan berurutan dari folder `sql/`:
 | `09_hak_akses.sql` | GRANT untuk peran API (`anon`, `authenticated`, `service_role`) dan penutupan fungsi internal. |
 | `10_bucket_cron.sql` | Bucket privat `bukti-bayar`, jadwal `pg_cron` pembatalan DP, perbaikan search_path. |
 | `11_MO_queries.sql` | Satu query untuk setiap Management Objective MO-01 sampai MO-42. |
-| `12_situs_web.sql` | RPC untuk situs: `fn_kirim_pembayaran`, `fn_promo_publik`, `fn_katalog_publik_json`, `fn_tautkan_staf`, `fn_klaim_owner`; trigger kaskade dijadikan `SECURITY DEFINER` agar riwayat status dan perubahan status turunan tidak terhalang RLS. |
+| `12_situs_web.sql` | Semua perubahan untuk situs (revisi 13-23): RPC publik dan staf, trigger kaskade `SECURITY DEFINER`, cache katalog, view seperti tab Google Sheets (Pesanan, Item, Beranda, Kode Referral), pesanan manual, kurs CNY live, dan email otomatis (Brevo). |
 
 Skrip 08 (impor pesanan, client, dan pembayaran asli) tidak disertakan karena berisi data pribadi client.
+
+### Sinkron dengan Supabase
+
+Setiap perubahan database dicatat dua kali: sebagai migrasi di Supabase (Database > Migrations) dan di file repo ini, pada commit yang sama. Daftar di bawah memetakan setiap migrasi ke filenya, jadi isi Supabase selalu bisa dibangun ulang dari repo.
+
+| Migrasi Supabase | File repo |
+|---|---|
+| `arsip_fase3` | `00_arsip_fase3.sql` |
+| `revisi_01_schema` .. `revisi_06_seed` | `01_schema.sql` .. `06_seed.sql` |
+| `ekstensi_http_impor`, `impor_katalog_dashboard` | `07_import_katalog.sql`, `07_import_katalog_http.sql` |
+| `impor_pesanan_dashboard` | skrip 08, tidak disertakan (data pribadi) |
+| `revisi_09_kunci_fungsi` .. `revisi_11_hak_fungsi_peran` | `09_hak_akses.sql` |
+| `revisi_12_bucket_cron` | `10_bucket_cron.sql` |
+| `revisi_13_situs_web` .. `revisi_24_kunci_email_dashboard` | `12_situs_web.sql` (satu bagian per migrasi, diberi judul nama migrasinya) |
+
+Cek cepat di SQL Editor: `select version, name from supabase_migrations.schema_migrations order by version;` harus berisi semua nama di tabel ini, tidak lebih.
 
 ## Konvensi
 

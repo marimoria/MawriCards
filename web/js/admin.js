@@ -1,6 +1,7 @@
 // admin.js — area staf (Supabase Auth): dashboard, antrian kerja, CRUD semua tabel, aksi alur kerja, laporan, peta MO.
 import { sb, h, mount, ganti, rp, tgl, pill, label, toast, gagal, pesanError, modal, tutupModal, konfirmasi } from './core.js';
 import { TABEL, LAPORAN, MENU, PETA_MO, ENUM } from './skema.js';
+import { pesanPromoGrup, pesanReferral, pesanKonfirmasi, pesanPelunasan, pesanTerimaBayar, pesanKirim, bukaPesan, dataPesan, nomorWa } from './wa.js';
 
 const C = window.MAWRI_CONFIG;
 const PER = 50;
@@ -84,6 +85,7 @@ export async function halamanStaf(sisa = []) {
   if (jenis === 'l' && LAPORAN[kunci]) return layarLaporan(isi, kunci);
   if (jenis === 'antrian') return layarAntrian(isi);
   if (jenis === 'mo') return layarMO(isi);
+  if (jenis === 'email') return layarEmail(isi);
   return layarDashboard(isi);
 }
 
@@ -99,6 +101,7 @@ function tampil(t, v) {
     case 'tgl': return tgl(v);
     case 'waktu': return tgl(v, true);
     case 'url': return h('a', { href: v, target: '_blank', rel: 'noopener' }, 'buka');
+    case 'gambar': return h('a', { href: v, target: '_blank', rel: 'noopener' }, h('img', { src: v, loading: 'lazy', alt: '', class: 'thumb' }));
     case 'json': return h('code', { class: 'small' }, JSON.stringify(v).slice(0, 80));
     default: return String(v);
   }
@@ -247,7 +250,7 @@ async function layarTabel(isi, kunci) {
   const st = { hal: 0, q: '', f: {} };
   const sumber = spec.baca || kunci;
   const kolomList = spec.listKolom
-    ? spec.listKolom.map(([k, l, t = 'teks']) => ({ k, l, t }))
+    ? spec.listKolom.map(([k, l, t = 'teks', fmt]) => ({ k, l, t, fmt }))
     : spec.kolom.filter(c => c.list);
   const fkList = spec.baca ? [] : kolomList.filter(c => c.t === 'fk' && c.refLabel !== c.refKey && !c.noEmbed);
   const select = ['*', ...fkList.map(c => `_${c.k}:${c.ref}!${c.k}(${c.sel || c.refLabel})`)].join(',');
@@ -299,7 +302,16 @@ async function layarTabel(isi, kunci) {
         if (error) return gagal(error);
         toast(`Katalog publik diperbarui (${data} kartu)`);
       } }, 'Segarkan katalog') : null,
-      h('button', { class: 'btn', onclick: () => formTabel(kunci, null, {}, muat) }, '+ Tambah')),
+      h('button', { class: 'btn', onclick: async () => {
+        let isiAwal = {};
+        if (kunci === 'pesanan') return formPesananManual(muat);
+        if (spec.prefillBaru === 'kode_acak') {
+          const { data, error } = await sb.rpc('fn_kode_referral_acak');
+          if (error) return gagal(error);
+          isiAwal = { kode: data };
+        }
+        formTabel(kunci, null, isiAwal, muat);
+      } }, '+ Tambah')),
     h('div', { class: 'tbl-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, kolomList.map(c => h('th', { class: kelasNum(c.t) }, c.l)), h('th', {}))), tbody)));
   muat();
@@ -326,9 +338,28 @@ function aksiBaris(kunci, r, muat) {
   if (spec.aksi === 'checkout') tombol.push(h('button', { class: 'btn soft small', onclick: () => isiCheckout(r, muat) }, 'Isi baris'));
   if (spec.aksi === 'batch') tombol.push(...aksiBatch(r, muat));
   if (spec.aksi === 'pengiriman') tombol.push(...aksiPengiriman(r, muat));
+  if (spec.aksi === 'promo') tombol.push(h('button', { class: 'btn ok small', onclick: () => teksPromoGrup(r) }, 'Teks grup WA'));
+  if (spec.aksi === 'referral') tombol.push(h('button', { class: 'btn ok small', onclick: () => kirimKodeReferral(r) }, 'Kirim WA'));
   tombol.push(h('button', { class: 'btn ghost small', onclick: () => bukaEdit(kunci, r, muat) }, 'Ubah'));
   tombol.push(h('button', { class: 'btn danger small', onclick: () => hapusBaris(kunci, r, muat) }, 'Hapus'));
   return tombol;
+}
+
+async function teksPromoGrup(pr) {
+  const { data: sisa, error } = await sb.from('v_promo_sisa').select('*').eq('id_promo', pr.id_promo).eq('aktif', true).order('kode_produk');
+  if (error) return gagal(error);
+  if (!sisa.length) return toast('Belum ada kartu promo yang aktif untuk promo ini', true);
+  const { data: pw, error: e2 } = await sb.from('v_penawaran_harga').select('id_penawaran, kode_produk, nama_produk, harga_jual, status_akhir').in('id_penawaran', sisa.map(x => x.id_penawaran));
+  if (e2) return gagal(e2);
+  const info = new Map(pw.map(x => [x.id_penawaran, x]));
+  bukaPesan(`Update promo untuk grup WA · ${pr.nama_promo}`, pesanPromoGrup(pr, sisa.map(x => ({ ...x, ...info.get(x.id_penawaran) }))), '');
+}
+
+async function kirimKodeReferral(r) {
+  const sekarang = new Date().toISOString();
+  const { data, error } = await sb.from('event_referral').select('*').lte('mulai', sekarang).gte('selesai', sekarang).order('mulai', { ascending: false }).limit(1);
+  if (error) return gagal(error);
+  bukaPesan(`Kode referral · ${r.kode}`, pesanReferral(r, data?.[0]), r.no_whatsapp);
 }
 
 // ======================= AKSI ALUR KERJA =======================
@@ -349,7 +380,11 @@ async function verifikasi(r, status, muat) {
   const { error } = await sb.from('pembayaran').update({ status_verifikasi: status, ...(catatan ? { catatan } : {}) }).eq('id_pembayaran', r.id_pembayaran);
   if (error) return gagal(error);
   toast(status === 'TERVERIFIKASI' ? 'Pembayaran terverifikasi (BR-32: baris otomatis SIAP_CHECKOUT bila DP cukup)' : 'Pembayaran ditolak');
-  muat?.();
+  await muat?.();
+  if (status === 'TERVERIFIKASI') {
+    const d = await dataPesan(r.id_pesanan);
+    if (d) bukaPesan('Tanda terima untuk ' + d.p.username_tiktok, pesanTerimaBayar(d.p, r), d.p.no_whatsapp);
+  }
 }
 function aksiPembayaran(r, muat) {
   const t = [h('button', { class: 'btn soft small', onclick: () => lihatBukti(r.url_bukti) }, 'Bukti')];
@@ -455,6 +490,12 @@ function aksiPengiriman(pg, muat) {
 }
 
 // ---------- detail pesanan ----------
+function tombolPesan(judul, idPesanan, muatLuar, buat) {
+  return h('button', { class: 'btn soft small', onclick: async () => {
+    const d = await dataPesan(idPesanan);
+    if (d) bukaPesan(judul + ' · ' + d.p.kode_pesanan, buat(d), d.p.no_whatsapp, () => detailPesanan(idPesanan, muatLuar));
+  } }, judul);
+}
 async function detailPesanan(idPesanan, muatLuar) {
   const [p, t, b, pb] = await Promise.all([
     sb.from('pesanan').select('*, client(username_tiktok,nama_penerima,no_whatsapp,email,status)').eq('id_pesanan', idPesanan).single(),
@@ -465,7 +506,7 @@ async function detailPesanan(idPesanan, muatLuar) {
   const err = p.error || t.error || b.error;
   if (err) return gagal(err);
   const ps = p.data, tg = t.data || {}, cl = ps.client || {};
-  const muatUlang = () => { detailPesanan(idPesanan, muatLuar); muatLuar?.(); };
+  const muatUlang = () => { muatLuar?.(); return detailPesanan(idPesanan, muatLuar); };
 
   const barisRow = r => {
     const selStatus = h('select', {}, ENUM.stBaris.map(s => h('option', { value: s, selected: s === r.status }, label(s))));
@@ -494,7 +535,9 @@ async function detailPesanan(idPesanan, muatLuar) {
         if (!await konfirmasi(`Konfirmasi stok pesanan ${ps.kode_pesanan}? Batalkan dulu baris yang stoknya habis. Harga custom dan diskon referral dihitung, batas bayar DP 24 jam dimulai.`)) return detailPesanan(idPesanan, muatLuar);
         const { error } = await sb.rpc('fn_konfirmasi_pesanan', { p_kode: ps.kode_pesanan });
         if (error) return gagal(error);
-        toast('Pesanan dikonfirmasi'); muatUlang();
+        toast('Pesanan dikonfirmasi'); muatLuar?.();
+        const d = await dataPesan(idPesanan);
+        if (d) bukaPesan('Pesan konfirmasi untuk ' + d.p.username_tiktok, pesanKonfirmasi(d.p, d.items), d.p.no_whatsapp, () => detailPesanan(idPesanan, muatLuar));
       } }, 'Konfirmasi stok (TR-08)') : null),
     h('div', { class: 'grid3', style: { marginTop: '.75rem' } },
       h('div', {}, h('div', { class: 'small muted' }, 'Client'), h('b', {}, '@' + cl.username_tiktok), ' ', pill(cl.status), h('div', { class: 'small' }, `${cl.nama_penerima} · ${cl.no_whatsapp}`)),
@@ -504,7 +547,14 @@ async function detailPesanan(idPesanan, muatLuar) {
       [['Subtotal', tg.subtotal], ['Diskon referral', ps.diskon_referral], ['Denda', tg.denda], ['Total', tg.total_tagihan], ['DP minimum', tg.dp_minimum], ['Dibayar', tg.dibayar], ['Sisa', tg.sisa_tagihan], ['Laba est.', tg.laba_estimasi]]
         .map(([k, v]) => h('div', { class: 'stat' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, rp(v))))),
     ps.catatan ? h('div', { class: 'notice' }, 'Catatan: ' + ps.catatan) : null,
-    h('div', { class: 'row' }, h('h3', {}, 'Baris pesanan'), h('button', { class: 'btn soft small', onclick: () => formTabel('baris_pesanan', null, { id_pesanan: idPesanan }, muatUlang) }, '+ Tambah baris')),
+    h('div', { class: 'row', style: { marginTop: '.75rem' } }, h('b', { class: 'small' }, 'Pesan WhatsApp:'),
+      h('a', { class: 'btn ghost small', href: `https://wa.me/${nomorWa(cl.no_whatsapp)}`, target: '_blank', rel: 'noopener' }, 'Chat'),
+      ps.dikonfirmasi_pada ? tombolPesan('Konfirmasi & link bayar', idPesanan, muatLuar, d => pesanKonfirmasi(d.p, d.items)) : null,
+      ps.tiba_gudang_pada && Number(tg.sisa_tagihan) > 0 ? tombolPesan('Tagihan pelunasan', idPesanan, muatLuar, d => pesanPelunasan(d.p)) : null,
+      ps.id_pengiriman || (tg.status_bayar === 'LUNAS' && tg.progres_pesanan === 'TIBA_DI_GUDANG_ID') ? tombolPesan('Siap kirim / Shopee', idPesanan, muatLuar, d => pesanKirim(d.p)) : null,
+      !ps.dikonfirmasi_pada ? h('span', { class: 'small muted' }, 'Pesan konfirmasi muncul setelah stok dikonfirmasi.') : null),
+    h('div', { class: 'row' }, h('h3', {}, 'Baris pesanan'), h('button', { class: 'btn soft small', onclick: () => formTabel('baris_pesanan', null, { id_pesanan: idPesanan }, muatUlang) }, '+ Tambah baris'),
+      h('span', { class: 'spacer grow' }), ubahStatusSemua(idPesanan, ps.kode_pesanan, muatUlang)),
     h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['No', 'Item', 'Qty', 'Harga', 'Status', 'Kondisi', ''].map(x => h('th', {}, x)))), h('tbody', {}, b.data.map(barisRow)))),
     h('h3', {}, 'Pembayaran'),
     pb.error ? h('div', { class: 'notice warn' }, 'Peran Anda tidak dapat melihat pembayaran (BR-54).') :
@@ -514,6 +564,86 @@ async function detailPesanan(idPesanan, muatLuar) {
           : h('tr', {}, h('td', { colspan: 8, class: 'muted' }, 'Belum ada pembayaran.'))))),
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => { tutupModal(); formTabel('pesanan', ps, {}, muatLuar); } }, 'Ubah data pesanan'), h('button', { class: 'btn', onclick: tutupModal }, 'Tutup'))),
   { wide: true });
+}
+
+// Ubah status semua kartu satu pesanan (menu "Ubah status semua kartu di pesanan terpilih" di Google Sheets).
+// Satu UPDATE: kalau satu baris ditolak trigger (BR-xx), tidak ada yang berubah.
+function ubahStatusSemua(idPesanan, kode, sesudah) {
+  const sel = h('select', { class: 'small' }, h('option', { value: '' }, 'Ubah status semua kartu…'),
+    ENUM.stBaris.filter(s => s !== 'DIREFUND').map(s => h('option', { value: s }, label(s))));
+  return h('div', { class: 'row' }, sel, h('button', { class: 'btn soft small', onclick: async () => {
+    const st = sel.value;
+    if (!st) return toast('Pilih status dulu', true);
+    if (!await konfirmasi(`Ubah semua kartu ${kode} (kecuali yang sudah selesai/batal/refund) menjadi ${label(st)}?`)) return sesudah();
+    const { data, error } = await sb.from('baris_pesanan').update({ status: st }).eq('id_pesanan', idPesanan)
+      .not('status', 'in', '(SELESAI,DIBATALKAN,DIREFUND)').neq('status', st).select('no_baris');
+    if (error) { gagal(error); return sesudah(); }
+    toast(`${kode}: ${data.length} baris kartu menjadi ${label(st)}`); sesudah();
+  } }, 'Terapkan'));
+}
+
+// Tambah pesanan manual (pesanan dari DM TikTok / WhatsApp) memakai fn_buat_pesanan yang sama dengan form publik
+function formPesananManual(sesudah) {
+  const f = {};
+  const inp = (k, attrs = {}) => (f[k] = h('input', attrs));
+  const fld = (l, el, req) => h('div', {}, h('label', {}, l, req ? h('span', { class: 'req' }, ' *') : ''), el);
+  const daftarItem = h('div', {}), daftarCustom = h('div', {});
+  const barisItem = () => {
+    const kode = h('input', { placeholder: 'MC-0001', style: { width: '9rem' } }), qty = h('input', { type: 'number', min: 1, value: 1, style: { width: '4.5rem' } });
+    const info = h('span', { class: 'small muted' });
+    kode.addEventListener('change', async () => {
+      const k = kode.value.trim().toUpperCase(); kode.value = k; info.textContent = '';
+      if (!k) return;
+      const { data } = await sb.from('penawaran').select('harga_final, status, produk(nama_produk)').eq('kode_produk', k).maybeSingle();
+      info.textContent = data ? `${data.produk?.nama_produk || ''} · ${rp(data.harga_final)}${data.status !== 'TERSEDIA' ? ' · ' + label(data.status) : ''}` : 'Kode tidak ada di katalog';
+    });
+    const el = h('div', { class: 'row', style: { marginBottom: '.35rem' } }, kode, qty, info, h('button', { type: 'button', class: 'btn danger small', onclick: () => el.remove() }, '×'));
+    el.ambil = () => kode.value.trim() ? { kode: kode.value.trim().toUpperCase(), qty: Math.max(1, +qty.value || 1) } : null;
+    daftarItem.append(el);
+  };
+  const barisCustom = () => {
+    const link = h('input', { type: 'url', placeholder: 'https://… (link toko China)', style: { width: '22rem' } }), rmb = h('input', { type: 'number', min: 0.01, step: 0.01, placeholder: 'Harga ¥', style: { width: '7rem' } }),
+      qty = h('input', { type: 'number', min: 1, value: 1, style: { width: '4.5rem' } });
+    const el = h('div', { class: 'row', style: { marginBottom: '.35rem' } }, link, rmb, qty, h('button', { type: 'button', class: 'btn danger small', onclick: () => el.remove() }, '×'));
+    el.ambil = () => link.value.trim() ? { link: link.value.trim(), rmb: +rmb.value, qty: Math.max(1, +qty.value || 1) } : null;
+    daftarCustom.append(el);
+  };
+  barisItem();
+  f.sumber = h('select', {}, [['DM_TIKTOK', 'DM TikTok'], ['WHATSAPP', 'WhatsApp'], ['MANUAL', 'Manual']].map(([v, l]) => h('option', { value: v }, l)));
+  f.voucher = h('input', { type: 'checkbox' });
+  f.catatan = h('textarea', {});
+  const form = h('form', {},
+    h('h2', { style: { marginTop: 0 } }, 'Tambah pesanan manual'),
+    h('p', { class: 'small muted' }, 'Untuk pesanan dari DM TikTok atau WhatsApp. Aturan harga, promo, dan referral sama dengan form publik. Client baru dibuat otomatis, client lama diperbarui menurut username.'),
+    h('div', { class: 'grid2' },
+      fld('Username TikTok', inp('user', { required: true, placeholder: 'tanpa @' }), true), fld('Nama penerima', inp('nama', { required: true }), true),
+      fld('No. WhatsApp', inp('wa', { required: true, placeholder: '08…' }), true), fld('Sumber', f.sumber),
+      fld('Email', inp('email', { type: 'email' })), fld('Username Shopee', inp('shopee')),
+      fld('Kode referral teman', inp('ref', { placeholder: 'opsional' })), h('div', {}, h('label', {}, f.voucher, ' Pakai voucher referral milik client'))),
+    h('h3', {}, 'Kartu dari katalog'), daftarItem, h('button', { type: 'button', class: 'btn ghost small', onclick: barisItem }, '+ Kartu'),
+    h('h3', {}, 'Custom CO'), daftarCustom, h('button', { type: 'button', class: 'btn ghost small', onclick: barisCustom }, '+ Link custom'),
+    fld('Catatan', f.catatan),
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: tutupModal }, 'Batal'), h('button', { class: 'btn', type: 'submit' }, 'Buat pesanan')));
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const items = [...daftarItem.children].map(x => x.ambil()).filter(Boolean);
+    const custom = [...daftarCustom.children].map(x => x.ambil()).filter(Boolean);
+    if (!items.length && !custom.length) return toast('Isi minimal satu kartu atau link custom', true);
+    if (custom.some(c => !(c.rmb > 0))) return toast('Isi harga ¥ untuk setiap link custom', true);
+    const wa = f.wa.value.replace(/\D/g, '').replace(/^62/, '0');
+    if (!/^08\d{7,13}$/.test(wa)) return toast('Nomor WhatsApp harus diawali 08 dan 9-15 digit', true);
+    const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+    const { data: kode, error } = await sb.rpc('fn_buat_pesanan', {
+      p_username: f.user.value, p_nama: f.nama.value, p_wa: wa, p_email: f.email.value || null, p_shopee: f.shopee.value || null,
+      p_items: items, p_custom: custom, p_kode_ref: f.ref.value || null, p_pakai_voucher: f.voucher.checked, p_catatan: f.catatan.value || null, p_sumber: f.sumber.value
+    });
+    btn.disabled = false;
+    if (error) return gagal(error);
+    toast(`Pesanan ${kode} dibuat`); sesudah?.();
+    const { data: baru } = await sb.from('pesanan').select('id_pesanan').eq('kode_pesanan', kode).single();
+    if (baru) detailPesanan(baru.id_pesanan, sesudah); else tutupModal();
+  });
+  modal(form, { wide: true });
 }
 
 // ======================= LAPORAN =======================
@@ -548,24 +678,69 @@ async function layarLaporan(isi, kunci) {
 // ======================= DASHBOARD & ANTRIAN =======================
 async function layarDashboard(isi) {
   ganti(isi, h('div', { class: 'mo' }, 'MO-35'), h('h1', {}, 'Dashboard'), h('div', { class: 'loading' }, 'Memuat…'));
-  const [d, laba, siap] = await Promise.all([
+  const [d, progres, dist, kurs, ref, bayar, bulan, siap] = await Promise.all([
     sb.from('v_dashboard').select('*').single(),
-    sb.from('v_laba_bulanan').select('*').order('bulan', { ascending: false }).limit(6),
+    sb.from('v_progres_kartu').select('*').order('urutan'),
+    sb.from('v_ringkas_distributor').select('*').order('distributor', { ascending: false }),
+    sb.from('v_kurs_tarif_aktif').select('*').order('urutan'),
+    sb.from('v_referral_terpakai').select('*'),
+    sb.from('pembayaran').select('*, pesanan(kode_pesanan, client(username_tiktok))').eq('status_verifikasi', 'MENUNGGU').order('waktu_kirim'),
+    sb.from('v_ringkas_6_bulan').select('*').order('bulan'),
     sb.from('v_batch_progres').select('*').eq('status', 'MENGUMPULKAN')
   ]);
   if (d.error) return ganti(isi, h('h1', {}, 'Dashboard'), h('div', { class: 'notice bad' }, pesanError(d.error)));
   const x = d.data;
   const stat = (k, v, href) => h(href ? 'a' : 'div', { class: 'stat', href, style: { textDecoration: 'none', color: 'inherit' } }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v));
-  ganti(isi, h('div', { class: 'mo' }, 'MO-35'), h('h1', {}, 'Dashboard'), h('p', { class: 'sub' }, `Halo ${sesi.nama}. Ringkasan dari view v_dashboard.`),
+  const blok = (judul, ...isiBlok) => h('div', { class: 'card' }, h('h2', { style: { marginTop: 0 } }, judul), ...isiBlok);
+  const data = res => res.error ? [] : (res.data || []);
+  const maks = Math.max(1, ...data(progres).map(r => Number(r.kartu)));
+  const ds = data(dist), tot = ds.reduce((a, r) => ({ kartu: a.kartu + +r.kartu, omzet: a.omzet + +r.omzet, modal: a.modal + +r.modal, profit: a.profit + +r.profit }), { kartu: 0, omzet: 0, modal: 0, profit: 0 });
+  tot.distributor = 'Total'; tot.margin_persen = tot.omzet ? Math.round(1000 * tot.profit / tot.omzet) / 10 : 0;
+  const nf = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+  const namaBulan = b => new Date(b + 'T00:00:00').toLocaleDateString('id-ID', { month: 'short', year: 'numeric' });
+  const muatUlang = () => layarDashboard(isi);
+
+  ganti(isi, h('div', { class: 'mo' }, 'MO-35'), h('h1', {}, 'Dashboard'),
+    h('p', { class: 'sub' }, `Halo ${sesi.nama}. Sama seperti tab Beranda di Google Sheets, semua angka dihitung otomatis dari database.`),
+    h('h2', {}, 'Ringkasan'),
     h('div', { class: 'stats' },
-      stat('Total pesanan', x.total_pesanan, '#/staf/t/pesanan'), stat('Pesanan berjalan', x.pesanan_berjalan, '#/staf/l/tagihan'),
+      stat('Total pesanan', x.total_pesanan, '#/staf/t/pesanan'), stat('Pesanan berjalan', x.pesanan_berjalan, '#/staf/t/pesanan'),
       stat('Omzet', rp(x.omzet)), stat('Dana masuk', rp(x.dana_masuk)), stat('Sisa tagihan', rp(x.sisa_tagihan), '#/staf/l/tagihan'),
-      stat('Profit estimasi', rp(x.profit_estimasi)), stat('Pembayaran belum dicek', x.pembayaran_belum_dicek, '#/staf/t/pembayaran'),
-      stat('Kartu siap checkout', x.kartu_siap_checkout, '#/staf/antrian')),
-    h('h2', {}, 'Batch sedang mengumpulkan (minimal 1 kg)'),
-    tabelSederhana(siap.data || [], [['kode_batch', 'Batch'], ['nama_shipper', 'Shipper'], ['jumlah_kartu', 'Kartu', 'int'], ['berat_estimasi_kg', 'Berat est. (kg)', 'angka'], ['min_berat_kg', 'Min (kg)', 'angka']]),
-    h('h2', {}, 'Laba bersih 6 bulan terakhir'),
-    tabelSederhana(laba.data || [], LAPORAN.laba_bulanan.kolom));
+      stat('Profit estimasi', rp(x.profit_estimasi)),
+      stat('Pembayaran belum dicek', x.pembayaran_belum_dicek, '#/staf/t/pembayaran'), stat('Belum bayar / DP kurang', x.belum_bayar_dp_kurang ?? '-', '#/staf/t/pesanan'),
+      stat('Kartu siap checkout', x.kartu_siap_checkout, '#/staf/antrian'), stat('Pesanan siap kirim', x.pesanan_siap_kirim ?? '-', '#/staf/antrian'),
+      stat('Produk di katalog', x.produk_di_katalog ?? '-', '#/staf/t/penawaran'), stat('Kode referral aktif', x.kode_referral_aktif ?? '-', '#/staf/t/kode_referral')),
+    h('div', { class: 'grid2' },
+      blok('Progres kartu',
+        h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Status'), h('th', { class: 'num' }, 'Kartu'), h('th', { style: { width: '45%' } }, 'Grafik'))),
+          h('tbody', {}, data(progres).map(r => h('tr', {}, h('td', {}, label(r.status)), h('td', { class: 'num' }, r.kartu),
+            h('td', {}, h('div', { class: 'bar' }, h('span', { style: { width: `${100 * r.kartu / maks}%` } }))))))))),
+      h('div', {},
+        blok('Per distributor', tabelSederhana(ds.length ? [...ds, tot] : [], [['distributor', 'Distributor'], ['kartu', 'Kartu', 'int'], ['omzet', 'Omzet', 'uang'], ['modal', 'Modal', 'uang'], ['profit', 'Profit', 'uang'], ['margin_persen', 'Margin %', 'angka']])),
+        blok('Kurs & tarif aktif',
+          tabelSederhana(data(kurs).map(r => ({ ...r, tampil: r.nilai == null ? '-' : r.rupiah ? rp(r.nilai) : nf.format(r.nilai) })), [['nama', 'Komponen'], ['tampil', 'Nilai']]),
+          h('div', { class: 'row' },
+            h('button', { class: 'btn soft small', onclick: async e => {
+              e.target.disabled = true;
+              const { data: v, error } = await sb.rpc('fn_perbarui_kurs_live');
+              e.target.disabled = false;
+              if (error) return gagal(error);
+              toast(`Kurs CNY live: ${nf.format(v)}`); muatUlang();
+            } }, 'Perbarui kurs live sekarang'),
+            h('span', { class: 'small muted' }, 'Kurs live diperbarui otomatis tiap hari pukul 08.00 WIB. Ubah lainnya di ', h('a', { href: '#/staf/t/parameter' }, 'Parameter'), ' atau ', h('a', { href: '#/staf/t/tarif_shipper' }, 'Tarif shipper'), '.'))))),
+    blok('Pembayaran belum diverifikasi', data(bayar).length
+      ? tabelAksi(data(bayar).map(r => ({ ...r, kode: r.pesanan?.kode_pesanan, username: r.pesanan?.client?.username_tiktok })),
+        [['kode', 'Order ID'], ['username', 'Username'], ['jenis', 'Jenis'], ['nominal', 'Nominal', 'uang'], ['waktu_kirim', 'Waktu', 'waktu'], ['kode_pembayaran', 'ID Bayar']],
+        r => aksiPembayaran(r, muatUlang))
+      : h('div', { class: 'notice ok' }, 'Semua pembayaran sudah dicek.')),
+    blok('Kode referral terpakai', data(ref).length
+      ? tabelSederhana(data(ref), [['kode', 'Kode'], ['pemilik', 'Pemilik'], ['dipakai_oleh', 'Dipakai oleh'], ['dipakai_di', 'Order ID'], ['status_kode', 'Status kode', 'enum'], ['status_voucher', 'Status voucher', 'enum'], ['berlaku_sampai', 'Berlaku s.d.', 'tgl']])
+      : h('div', { class: 'notice' }, 'Belum ada kode yang dipakai.')),
+    blok('6 bulan terakhir', tabelSederhana(data(bulan).map(r => ({ ...r, nama: namaBulan(r.bulan) })),
+      [['nama', 'Bulan'], ['pesanan', 'Pesanan', 'int'], ['omzet', 'Omzet', 'uang'], ['profit_estimasi', 'Profit estimasi', 'uang'], ['dana_masuk', 'Dana masuk', 'uang']])),
+    blok('Batch sedang mengumpulkan (minimal 1 kg)',
+      tabelSederhana(data(siap), [['kode_batch', 'Batch'], ['nama_shipper', 'Shipper'], ['jumlah_kartu', 'Kartu', 'int'], ['berat_estimasi_kg', 'Berat est. (kg)', 'angka'], ['min_berat_kg', 'Min (kg)', 'angka']])),
+    h('p', { class: 'small muted' }, 'Laba bersih setelah biaya kemasan dan operasional ada di ', h('a', { href: '#/staf/l/laba_bulanan' }, 'Laporan laba bulanan'), '.'));
 }
 function tabelSederhana(rows, kolom) {
   if (!rows.length) return h('div', { class: 'notice' }, 'Belum ada data.');
@@ -614,6 +789,58 @@ async function layarAntrian(isi) {
 function tabelAksi(rows, kolom, aksi) {
   return h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, kolom.map(([, l, t]) => h('th', { class: kelasNum(t) }, l)), h('th', {}))),
     h('tbody', {}, rows.map(r => h('tr', {}, kolom.map(([k, , t]) => h('td', { class: kelasNum(t) }, tampil(t, r[k]))), h('td', { class: 'act' }, aksi(r)))))));
+}
+
+// ======================= EMAIL OTOMATIS =======================
+// Pengganti MailApp di Apps Script: antrian_email diisi trigger database, dikirim pg_cron tiap menit lewat API Brevo.
+async function layarEmail(isi) {
+  ganti(isi, h('h1', {}, 'Email otomatis'), h('div', { class: 'loading' }, 'Memuat…'));
+  const [cfg, st, log] = await Promise.all([
+    sb.from('pengaturan_email').select('*'),
+    sb.rpc('fn_status_email'),
+    sb.from('antrian_email').select('*, pesanan(kode_pesanan)').order('id_email', { ascending: false }).limit(50)
+  ]);
+  if (cfg.error) return ganti(isi, h('h1', {}, 'Email otomatis'), h('div', { class: 'notice warn' }, 'Hanya Owner yang dapat mengatur email. ', pesanError(cfg.error)));
+  const v = Object.fromEntries(cfg.data.map(r => [r.kunci, r.nilai]));
+  const f = {
+    AKTIF: h('input', { type: 'checkbox', checked: v.AKTIF === 'true' }),
+    NOTIF_ADMIN: h('input', { type: 'checkbox', checked: v.NOTIF_ADMIN === 'true' }),
+    EMAIL_PENGIRIM: h('input', { type: 'email', value: v.EMAIL_PENGIRIM || '', placeholder: 'email pengirim yang sudah diverifikasi di Brevo' }),
+    NAMA_PENGIRIM: h('input', { value: v.NAMA_PENGIRIM || '' }),
+    EMAIL_ADMIN: h('input', { type: 'email', value: v.EMAIL_ADMIN || '', placeholder: 'email kamu untuk notifikasi order & pembayaran' }),
+    URL_SITUS: h('input', { type: 'url', value: v.URL_SITUS || '' })
+  };
+  const fld = (l, el, hint) => h('div', {}, h('label', {}, l, hint ? h('span', { class: 'hint' }, ' ' + hint) : ''), el);
+  const simpan = async () => {
+    for (const [k, el] of Object.entries(f)) {
+      const nilai = el.type === 'checkbox' ? String(el.checked) : (el.value.trim() || null);
+      const { error } = await sb.from('pengaturan_email').update({ nilai }).eq('kunci', k);
+      if (error) return gagal(error);
+    }
+    toast('Pengaturan email tersimpan'); layarEmail(isi);
+  };
+  const uji = async e => {
+    e.target.disabled = true;
+    const { data, error } = await sb.rpc('fn_email_uji');
+    e.target.disabled = false;
+    if (error) return gagal(error);
+    toast(data ? 'Email uji terkirim ke email admin' : 'Email uji belum terkirim, lihat log di bawah', !data); layarEmail(isi);
+  };
+  ganti(isi, h('h1', {}, 'Email otomatis'),
+    h('p', { class: 'sub' }, 'Pengganti email dari Apps Script. Pelanggan yang mengisi email dapat: pesanan diterima, konfirmasi + link bayar, pembayaran diterima, dan tagihan pelunasan. Kamu dapat: order baru, pembayaran masuk, dan ringkasan harian 08.00 WIB.'),
+    st.data?.ada_kunci ? h('div', { class: 'notice ok' }, 'API key Brevo sudah tersimpan di Supabase Vault.')
+      : h('div', { class: 'notice warn' }, 'Belum ada API key. Demi keamanan, API key tidak diisi lewat situs: buka Supabase Dashboard > Project Settings > Vault > Add new secret, nama ', h('code', {}, 'brevo_api_key'), ', isi dengan API key Brevo (izin Transactional email: All).'),
+    h('div', { class: 'card' },
+      h('div', { class: 'grid2' },
+        fld('URL situs', f.URL_SITUS, '(untuk link di email)'),
+        fld('Email pengirim', f.EMAIL_PENGIRIM), fld('Nama pengirim', f.NAMA_PENGIRIM),
+        fld('Email admin', f.EMAIL_ADMIN),
+        h('div', {}, h('label', {}, f.AKTIF, ' Kirim email otomatis'), h('label', {}, f.NOTIF_ADMIN, ' Kirim notifikasi ke email admin'))),
+      h('div', { class: 'actions' }, h('button', { class: 'btn soft', onclick: uji }, 'Kirim email uji'), h('button', { class: 'btn', onclick: simpan }, 'Simpan'))),
+    h('h2', {}, 'Log 50 email terakhir'),
+    log.error ? h('div', { class: 'notice bad' }, pesanError(log.error)) :
+      tabelSederhana(log.data.map(r => ({ ...r, kode: r.pesanan?.kode_pesanan })),
+        [['dibuat_pada', 'Waktu', 'waktu'], ['jenis', 'Jenis', 'enum'], ['kode', 'Pesanan'], ['penerima', 'Penerima'], ['subjek', 'Subjek'], ['status', 'Status', 'enum'], ['keterangan', 'Keterangan']]));
 }
 
 function layarMO(isi) {
