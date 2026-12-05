@@ -50,6 +50,7 @@ Jalankan berurutan dari folder `sql/`:
 | `10_bucket_cron.sql` | Bucket privat `bukti-bayar`, jadwal `pg_cron` pembatalan DP, perbaikan search_path. |
 | `11_MO_queries.sql` | Satu query untuk setiap Management Objective MO-01 sampai MO-42. |
 | `12_situs_web.sql` | Semua perubahan untuk situs (revisi 13-23): RPC publik dan staf, trigger kaskade `SECURITY DEFINER`, cache katalog, view seperti tab Google Sheets (Pesanan, Item, Beranda, Kode Referral), pesanan manual, kurs CNY live, dan email otomatis (Brevo). |
+| `13_uji_pengujian.sql` | Bukti pengujian yang bisa dijalankan ulang di SQL Editor: `uji.alur_valid()` (alur pesanan benar diterima) dan `uji.aturan_ditolak()` (pelanggaran BR-22, BR-14, BR-15, BR-60 ditolak). Semua data uji di-rollback. |
 
 Folder [`sql/alternatif/`](sql/alternatif/) berisi `07_import_katalog_http.sql`, cara lain menjalankan 07: mengambil CSV katalog langsung dari Google Sheets lewat ekstensi `http`. Cukup pilih salah satu.
 
@@ -66,6 +67,7 @@ Setiap perubahan database dicatat dua kali: sebagai migrasi di Supabase (Databas
 | `revisi_09_kunci_fungsi` .. `revisi_11_hak_fungsi_peran` | `09_hak_akses.sql` |
 | `revisi_12_bucket_cron` | `10_bucket_cron.sql` |
 | `revisi_13_situs_web` .. `revisi_24_kunci_email_dashboard` | `12_situs_web.sql` (satu bagian per migrasi, diberi judul nama migrasinya) |
+| `revisi_25_uji_pengujian` | `13_uji_pengujian.sql` (`SELECT * FROM uji.alur_valid();` dan `uji.aturan_ditolak();`) |
 
 Cek cepat di SQL Editor: `select version, name from supabase_migrations.schema_migrations order by version;` harus berisi semua nama di tabel ini, tidak lebih.
 
