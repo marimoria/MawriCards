@@ -122,7 +122,7 @@ export const TABEL = {
   pesanan: { judul: 'Pesanan', mo: 'MO-12, MO-19, MO-24', pk: ['id_pesanan'], urut: 'waktu_pesan', desc: true,
     baca: 'v_pesanan_lengkap', cari: ['kode_pesanan', 'username_tiktok', 'nama_penerima', 'no_whatsapp', 'catatan'],
     filter: ['status_bayar', 'progres_pesanan', 'sumber'], filterOpsi: { status_bayar: ENUM.stBayar, progres_pesanan: ENUM.progres, sumber: ENUM.sumber },
-    info: 'Satu baris per pesanan seperti tab Pesanan di Google Sheets. Klik Detail untuk konfirmasi stok, pembayaran, dan pesan WhatsApp.',
+    info: 'Satu baris per pesanan seperti tab Pesanan di Google Sheets. Klik Detail untuk konfirmasi stok, pembayaran, pesan WhatsApp, dan ubah status semua kartu. "+ Tambah" membuat pesanan manual dari DM TikTok atau WhatsApp.',
     listKolom: [['kode_pesanan', 'Order ID'], ['waktu_pesan', 'Tanggal', 'waktu'], ['username_tiktok', 'Username'], ['nama_penerima', 'Penerima'],
       ['kode_referral', 'Kode ref.'], ['jumlah_kartu', 'Kartu', 'int'], ['subtotal', 'Subtotal', 'uang'], ['diskon_referral', 'Diskon', 'uang'],
       ['denda', 'Denda', 'uang'], ['total_tagihan', 'Total', 'uang'], ['dp_minimum', 'DP min', 'uang'], ['dibayar', 'Dibayar', 'uang'],

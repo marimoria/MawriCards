@@ -266,3 +266,18 @@ LEFT JOIN LATERAL (SELECT vr.id_voucher, vr.status, vr.berlaku_sampai FROM vouch
                    ORDER BY vr.id_voucher DESC LIMIT 1) v ON true
 LEFT JOIN pesanan pv ON pv.id_voucher = v.id_voucher;
 GRANT SELECT ON v_kode_referral_lengkap TO authenticated;
+
+-- =====================================================================
+-- revisi_20_pesanan_manual: staf membuat pesanan manual lewat fn_buat_pesanan
+-- =====================================================================
+-- Akun staf tidak ikut ditautkan ke client, dan sumber dari publik selalu WEB
+DO $$
+DECLARE d text := pg_get_functiondef('fn_buat_pesanan'::regproc); d2 text;
+BEGIN
+  d2 := replace(d, 'NULLIF(trim(p_email),''''), auth.uid())', 'NULLIF(trim(p_email),''''), CASE WHEN fn_peran_aktif() IS NULL THEN auth.uid() END)');
+  d2 := replace(d2, 'VALUES (v_kode, v_client, p_sumber,', 'VALUES (v_kode, v_client, CASE WHEN fn_peran_aktif() IS NULL THEN ''WEB'' ELSE COALESCE(p_sumber, ''MANUAL'') END,');
+  IF d2 = d OR position('fn_peran_aktif() IS NULL THEN auth.uid()' in d2) = 0 OR position('ELSE COALESCE(p_sumber' in d2) = 0 THEN
+    RAISE EXCEPTION 'pola fn_buat_pesanan tidak ditemukan';
+  END IF;
+  EXECUTE d2;
+END $$;

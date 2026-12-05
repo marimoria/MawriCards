@@ -302,6 +302,7 @@ async function layarTabel(isi, kunci) {
       } }, 'Segarkan katalog') : null,
       h('button', { class: 'btn', onclick: async () => {
         let isiAwal = {};
+        if (kunci === 'pesanan') return formPesananManual(muat);
         if (spec.prefillBaru === 'kode_acak') {
           const { data, error } = await sb.rpc('fn_kode_referral_acak');
           if (error) return gagal(error);
@@ -539,7 +540,8 @@ async function detailPesanan(idPesanan, muatLuar) {
       ps.tiba_gudang_pada && Number(tg.sisa_tagihan) > 0 ? tombolPesan('Tagihan pelunasan', idPesanan, muatLuar, d => pesanPelunasan(d.p)) : null,
       ps.id_pengiriman || (tg.status_bayar === 'LUNAS' && tg.progres_pesanan === 'TIBA_DI_GUDANG_ID') ? tombolPesan('Siap kirim / Shopee', idPesanan, muatLuar, d => pesanKirim(d.p)) : null,
       !ps.dikonfirmasi_pada ? h('span', { class: 'small muted' }, 'Pesan konfirmasi muncul setelah stok dikonfirmasi.') : null),
-    h('div', { class: 'row' }, h('h3', {}, 'Baris pesanan'), h('button', { class: 'btn soft small', onclick: () => formTabel('baris_pesanan', null, { id_pesanan: idPesanan }, muatUlang) }, '+ Tambah baris')),
+    h('div', { class: 'row' }, h('h3', {}, 'Baris pesanan'), h('button', { class: 'btn soft small', onclick: () => formTabel('baris_pesanan', null, { id_pesanan: idPesanan }, muatUlang) }, '+ Tambah baris'),
+      h('span', { class: 'spacer grow' }), ubahStatusSemua(idPesanan, ps.kode_pesanan, muatUlang)),
     h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['No', 'Item', 'Qty', 'Harga', 'Status', 'Kondisi', ''].map(x => h('th', {}, x)))), h('tbody', {}, b.data.map(barisRow)))),
     h('h3', {}, 'Pembayaran'),
     pb.error ? h('div', { class: 'notice warn' }, 'Peran Anda tidak dapat melihat pembayaran (BR-54).') :
@@ -549,6 +551,86 @@ async function detailPesanan(idPesanan, muatLuar) {
           : h('tr', {}, h('td', { colspan: 8, class: 'muted' }, 'Belum ada pembayaran.'))))),
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => { tutupModal(); formTabel('pesanan', ps, {}, muatLuar); } }, 'Ubah data pesanan'), h('button', { class: 'btn', onclick: tutupModal }, 'Tutup'))),
   { wide: true });
+}
+
+// Ubah status semua kartu satu pesanan (menu "Ubah status semua kartu di pesanan terpilih" di Google Sheets).
+// Satu UPDATE: kalau satu baris ditolak trigger (BR-xx), tidak ada yang berubah.
+function ubahStatusSemua(idPesanan, kode, sesudah) {
+  const sel = h('select', { class: 'small' }, h('option', { value: '' }, 'Ubah status semua kartu…'),
+    ENUM.stBaris.filter(s => s !== 'DIREFUND').map(s => h('option', { value: s }, label(s))));
+  return h('div', { class: 'row' }, sel, h('button', { class: 'btn soft small', onclick: async () => {
+    const st = sel.value;
+    if (!st) return toast('Pilih status dulu', true);
+    if (!await konfirmasi(`Ubah semua kartu ${kode} (kecuali yang sudah selesai/batal/refund) menjadi ${label(st)}?`)) return sesudah();
+    const { data, error } = await sb.from('baris_pesanan').update({ status: st }).eq('id_pesanan', idPesanan)
+      .not('status', 'in', '(SELESAI,DIBATALKAN,DIREFUND)').neq('status', st).select('no_baris');
+    if (error) { gagal(error); return sesudah(); }
+    toast(`${kode}: ${data.length} baris kartu menjadi ${label(st)}`); sesudah();
+  } }, 'Terapkan'));
+}
+
+// Tambah pesanan manual (pesanan dari DM TikTok / WhatsApp) memakai fn_buat_pesanan yang sama dengan form publik
+function formPesananManual(sesudah) {
+  const f = {};
+  const inp = (k, attrs = {}) => (f[k] = h('input', attrs));
+  const fld = (l, el, req) => h('div', {}, h('label', {}, l, req ? h('span', { class: 'req' }, ' *') : ''), el);
+  const daftarItem = h('div', {}), daftarCustom = h('div', {});
+  const barisItem = () => {
+    const kode = h('input', { placeholder: 'MC-0001', style: { width: '9rem' } }), qty = h('input', { type: 'number', min: 1, value: 1, style: { width: '4.5rem' } });
+    const info = h('span', { class: 'small muted' });
+    kode.addEventListener('change', async () => {
+      const k = kode.value.trim().toUpperCase(); kode.value = k; info.textContent = '';
+      if (!k) return;
+      const { data } = await sb.from('penawaran').select('harga_final, status, produk(nama_produk)').eq('kode_produk', k).maybeSingle();
+      info.textContent = data ? `${data.produk?.nama_produk || ''} · ${rp(data.harga_final)}${data.status !== 'TERSEDIA' ? ' · ' + label(data.status) : ''}` : 'Kode tidak ada di katalog';
+    });
+    const el = h('div', { class: 'row', style: { marginBottom: '.35rem' } }, kode, qty, info, h('button', { type: 'button', class: 'btn danger small', onclick: () => el.remove() }, '×'));
+    el.ambil = () => kode.value.trim() ? { kode: kode.value.trim().toUpperCase(), qty: Math.max(1, +qty.value || 1) } : null;
+    daftarItem.append(el);
+  };
+  const barisCustom = () => {
+    const link = h('input', { type: 'url', placeholder: 'https://… (link toko China)', style: { width: '22rem' } }), rmb = h('input', { type: 'number', min: 0.01, step: 0.01, placeholder: 'Harga ¥', style: { width: '7rem' } }),
+      qty = h('input', { type: 'number', min: 1, value: 1, style: { width: '4.5rem' } });
+    const el = h('div', { class: 'row', style: { marginBottom: '.35rem' } }, link, rmb, qty, h('button', { type: 'button', class: 'btn danger small', onclick: () => el.remove() }, '×'));
+    el.ambil = () => link.value.trim() ? { link: link.value.trim(), rmb: +rmb.value, qty: Math.max(1, +qty.value || 1) } : null;
+    daftarCustom.append(el);
+  };
+  barisItem();
+  f.sumber = h('select', {}, [['DM_TIKTOK', 'DM TikTok'], ['WHATSAPP', 'WhatsApp'], ['MANUAL', 'Manual']].map(([v, l]) => h('option', { value: v }, l)));
+  f.voucher = h('input', { type: 'checkbox' });
+  f.catatan = h('textarea', {});
+  const form = h('form', {},
+    h('h2', { style: { marginTop: 0 } }, 'Tambah pesanan manual'),
+    h('p', { class: 'small muted' }, 'Untuk pesanan dari DM TikTok atau WhatsApp. Aturan harga, promo, dan referral sama dengan form publik. Client baru dibuat otomatis, client lama diperbarui menurut username.'),
+    h('div', { class: 'grid2' },
+      fld('Username TikTok', inp('user', { required: true, placeholder: 'tanpa @' }), true), fld('Nama penerima', inp('nama', { required: true }), true),
+      fld('No. WhatsApp', inp('wa', { required: true, placeholder: '08…' }), true), fld('Sumber', f.sumber),
+      fld('Email', inp('email', { type: 'email' })), fld('Username Shopee', inp('shopee')),
+      fld('Kode referral teman', inp('ref', { placeholder: 'opsional' })), h('div', {}, h('label', {}, f.voucher, ' Pakai voucher referral milik client'))),
+    h('h3', {}, 'Kartu dari katalog'), daftarItem, h('button', { type: 'button', class: 'btn ghost small', onclick: barisItem }, '+ Kartu'),
+    h('h3', {}, 'Custom CO'), daftarCustom, h('button', { type: 'button', class: 'btn ghost small', onclick: barisCustom }, '+ Link custom'),
+    fld('Catatan', f.catatan),
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: tutupModal }, 'Batal'), h('button', { class: 'btn', type: 'submit' }, 'Buat pesanan')));
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const items = [...daftarItem.children].map(x => x.ambil()).filter(Boolean);
+    const custom = [...daftarCustom.children].map(x => x.ambil()).filter(Boolean);
+    if (!items.length && !custom.length) return toast('Isi minimal satu kartu atau link custom', true);
+    if (custom.some(c => !(c.rmb > 0))) return toast('Isi harga ¥ untuk setiap link custom', true);
+    const wa = f.wa.value.replace(/\D/g, '').replace(/^62/, '0');
+    if (!/^08\d{7,13}$/.test(wa)) return toast('Nomor WhatsApp harus diawali 08 dan 9-15 digit', true);
+    const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+    const { data: kode, error } = await sb.rpc('fn_buat_pesanan', {
+      p_username: f.user.value, p_nama: f.nama.value, p_wa: wa, p_email: f.email.value || null, p_shopee: f.shopee.value || null,
+      p_items: items, p_custom: custom, p_kode_ref: f.ref.value || null, p_pakai_voucher: f.voucher.checked, p_catatan: f.catatan.value || null, p_sumber: f.sumber.value
+    });
+    btn.disabled = false;
+    if (error) return gagal(error);
+    toast(`Pesanan ${kode} dibuat`); sesudah?.();
+    const { data: baru } = await sb.from('pesanan').select('id_pesanan').eq('kode_pesanan', kode).single();
+    if (baru) detailPesanan(baru.id_pesanan, sesudah); else tutupModal();
+  });
+  modal(form, { wide: true });
 }
 
 // ======================= LAPORAN =======================
