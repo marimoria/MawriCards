@@ -65,7 +65,7 @@ Setiap perubahan database dicatat dua kali: sebagai migrasi di Supabase (Databas
 | `impor_pesanan_dashboard` | skrip 08, tidak disertakan (data pribadi) |
 | `revisi_09_kunci_fungsi` .. `revisi_11_hak_fungsi_peran` | `09_hak_akses.sql` |
 | `revisi_12_bucket_cron` | `10_bucket_cron.sql` |
-| `revisi_13_situs_web` .. `revisi_23_email` | `12_situs_web.sql` (satu bagian per migrasi, diberi judul nama migrasinya) |
+| `revisi_13_situs_web` .. `revisi_24_kunci_email_dashboard` | `12_situs_web.sql` (satu bagian per migrasi, diberi judul nama migrasinya) |
 
 Cek cepat di SQL Editor: `select version, name from supabase_migrations.schema_migrations order by version;` harus berisi semua nama di tabel ini, tidak lebih.
 

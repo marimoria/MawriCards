@@ -810,13 +810,8 @@ async function layarEmail(isi) {
     EMAIL_ADMIN: h('input', { type: 'email', value: v.EMAIL_ADMIN || '', placeholder: 'email kamu untuk notifikasi order & pembayaran' }),
     URL_SITUS: h('input', { type: 'url', value: v.URL_SITUS || '' })
   };
-  const kunci = h('input', { type: 'password', placeholder: st.data?.ada_kunci ? 'sudah tersimpan (isi untuk mengganti)' : 'xkeysib-…', autocomplete: 'off' });
   const fld = (l, el, hint) => h('div', {}, h('label', {}, l, hint ? h('span', { class: 'hint' }, ' ' + hint) : ''), el);
   const simpan = async () => {
-    if (kunci.value.trim()) {
-      const { error } = await sb.rpc('fn_simpan_kunci_email', { p_kunci: kunci.value.trim() });
-      if (error) return gagal(error);
-    }
     for (const [k, el] of Object.entries(f)) {
       const nilai = el.type === 'checkbox' ? String(el.checked) : (el.value.trim() || null);
       const { error } = await sb.from('pengaturan_email').update({ nilai }).eq('kunci', k);
@@ -833,10 +828,11 @@ async function layarEmail(isi) {
   };
   ganti(isi, h('h1', {}, 'Email otomatis'),
     h('p', { class: 'sub' }, 'Pengganti email dari Apps Script. Pelanggan yang mengisi email dapat: pesanan diterima, konfirmasi + link bayar, pembayaran diterima, dan tagihan pelunasan. Kamu dapat: order baru, pembayaran masuk, dan ringkasan harian 08.00 WIB.'),
-    !st.data?.ada_kunci ? h('div', { class: 'notice warn' }, 'Belum ada API key. Daftar gratis di brevo.com (300 email/hari), verifikasi email pengirim di Senders, lalu buat API key di SMTP & API dan tempel di bawah.') : null,
+    st.data?.ada_kunci ? h('div', { class: 'notice ok' }, 'API key Brevo sudah tersimpan di Supabase Vault.')
+      : h('div', { class: 'notice warn' }, 'Belum ada API key. Demi keamanan, API key tidak diisi lewat situs: buka Supabase Dashboard > Project Settings > Vault > Add new secret, nama ', h('code', {}, 'brevo_api_key'), ', isi dengan API key Brevo (izin Transactional email: All).'),
     h('div', { class: 'card' },
       h('div', { class: 'grid2' },
-        fld('API key Brevo', kunci, '(disimpan terenkripsi di Supabase Vault)'), fld('URL situs', f.URL_SITUS, '(untuk link di email)'),
+        fld('URL situs', f.URL_SITUS, '(untuk link di email)'),
         fld('Email pengirim', f.EMAIL_PENGIRIM), fld('Nama pengirim', f.NAMA_PENGIRIM),
         fld('Email admin', f.EMAIL_ADMIN),
         h('div', {}, h('label', {}, f.AKTIF, ' Kirim email otomatis'), h('label', {}, f.NOTIF_ADMIN, ' Kirim notifikasi ke email admin'))),

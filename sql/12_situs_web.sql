@@ -601,3 +601,9 @@ GRANT EXECUTE ON FUNCTION fn_email_uji() TO authenticated;
 
 SELECT cron.schedule('kirim-email', '* * * * *', 'SELECT public.fn_kirim_antrian_email()');
 SELECT cron.schedule('ringkasan-harian-email', '0 1 * * *', $c$INSERT INTO public.antrian_email (jenis) VALUES ('RINGKASAN_ADMIN')$c$);
+
+-- =====================================================================
+-- revisi_24_kunci_email_dashboard: API key Brevo hanya diisi lewat Supabase Dashboard (Vault), tidak lewat situs
+-- =====================================================================
+REVOKE EXECUTE ON FUNCTION fn_simpan_kunci_email(text) FROM public, anon, authenticated;
+COMMENT ON FUNCTION fn_simpan_kunci_email(text) IS 'Tidak dipakai situs sejak revisi_24. Simpan API key lewat Dashboard > Vault dengan nama brevo_api_key.';
