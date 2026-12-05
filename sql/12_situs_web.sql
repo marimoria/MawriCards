@@ -281,3 +281,25 @@ BEGIN
   END IF;
   EXECUTE d2;
 END $$;
+
+-- =====================================================================
+-- revisi_21_item_gambar: gambar kartu di daftar Item pesanan
+-- =====================================================================
+CREATE OR REPLACE VIEW v_item_pesanan WITH (security_invoker = true) AS
+SELECT b.id_pesanan, b.no_baris, p.kode_pesanan, c.username_tiktok,
+       COALESCE(pw.kode_produk, 'CUSTOM') AS kode_produk, COALESCE(pr.nama_produk, 'Custom CO') AS nama_produk,
+       COALESCE(sh.nama_shipper, 'CiG Logistics') AS distributor, t.nama_toko, b.qty, b.harga_satuan,
+       b.qty * b.harga_satuan AS subtotal, b.modal_satuan, b.qty * b.modal_satuan AS modal_total,
+       b.qty * (b.harga_satuan - b.modal_satuan) AS profit, ck.no_order_shipper, bt.kode_batch,
+       b.status, b.kondisi, b.diperbarui_pada, b.catatan, b.tautan_custom, b.harga_rmb_custom, b.wajib_lunas,
+       COALESCE(pw.tautan, b.tautan_custom) AS link_produk, pm.nama_promo, pw.url_gambar
+FROM baris_pesanan b
+JOIN pesanan p ON p.id_pesanan = b.id_pesanan
+JOIN client c ON c.id_client = p.id_client
+LEFT JOIN penawaran pw ON pw.id_penawaran = b.id_penawaran
+LEFT JOIN produk pr ON pr.id_produk = pw.id_produk
+LEFT JOIN shipper sh ON sh.id_shipper = pw.id_shipper
+LEFT JOIN toko t ON t.id_toko = pw.id_toko
+LEFT JOIN checkout_toko ck ON ck.id_checkout = b.id_checkout
+LEFT JOIN batch bt ON bt.id_batch = b.id_batch
+LEFT JOIN promo pm ON pm.id_promo = b.id_promo;

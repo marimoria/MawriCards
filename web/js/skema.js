@@ -2,6 +2,7 @@
 // Tipe kolom: teks, panjang, int, angka, uang, bool, enum, fk, tgl, waktu, url, json.
 // ro = hanya baca (identity / diisi trigger), req = wajib, list = tampil di tabel daftar.
 
+const rpLokal = n => 'Rp' + Math.round(Number(n) || 0).toLocaleString('id-ID');
 const c = (k, l, t = 'teks', x = {}) => ({ k, l, t, list: true, ...x });
 const id = (k) => c(k, 'ID', 'int', { ro: true });
 const fk = (k, l, ref, refKey, refLabel, x = {}) => c(k, l, 'fk', { ref, refKey: refKey || k, refLabel, ...x });
@@ -62,8 +63,13 @@ export const TABEL = {
   penawaran: { judul: 'Penawaran (listing)', mo: 'MO-05, MO-18', pk: ['id_penawaran'], urut: 'kode_produk', desc: true,
     baca: 'v_penawaran_harga', cari: ['kode_produk', 'nama_produk', 'nama_toko'], filter: ['status_akhir', 'nama_shipper'],
     filterOpsi: { status_akhir: ENUM.stPenawaran, nama_shipper: ['CiG Logistics', 'Celine'] },
-    listKolom: [['kode_produk', 'Kode'], ['nama_produk', 'Produk'], ['nama_toko', 'Toko'], ['nama_shipper', 'Shipper'], ['harga_rmb', 'RMB', 'angka'],
-      ['modal_estimasi', 'Modal', 'uang'], ['harga_saran', 'Harga saran', 'uang'], ['harga_jual', 'Harga jual', 'uang'], ['sisa_stok', 'Sisa', 'int'], ['status_akhir', 'Status', 'enum'], ['tampil_publik', 'Publik', 'bool']],
+    info: 'Seperti tab Katalog Internal: harga RMB, modal (harga barang + ongkir & fee), harga saran, harga jual, profit, dan margin per listing.',
+    listKolom: [['url_gambar', 'Gambar', 'gambar'], ['kode_produk', 'Kode'], ['nama_produk', 'Produk'], ['kode_rarity', 'Rarity'], ['lini', 'Seri', 'teks', (v, r) => [v, r.nomor_seri].filter(Boolean).join(' ') || '-'],
+      ['nama_toko', 'Toko'], ['tautan', 'Link', 'url'], ['nama_shipper', 'Distributor'], ['harga_rmb', 'RMB', 'angka'], ['berat_estimasi_kg', 'Berat (kg)', 'angka'],
+      ['modal_estimasi', 'Modal', 'uang'], ['harga_saran', 'Harga saran', 'uang'], ['harga_jual', 'Harga jual', 'uang'],
+      ['profit', 'Profit', 'uang', (v, r) => rpLokal(r.harga_jual - r.modal_estimasi)],
+      ['margin', 'Margin', 'angka', (v, r) => Number(r.harga_jual) ? (100 * (r.harga_jual - r.modal_estimasi) / r.harga_jual).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + '%' : '-'],
+      ['terjual', 'Terjual', 'int'], ['sisa_stok', 'Sisa', 'int'], ['status_akhir', 'Status', 'enum'], ['tampil_publik', 'Publik', 'bool']],
     kolom: [id('id_penawaran'), c('kode_produk', 'Kode MC', 'teks', { req: true, ph: 'MC-0001' }),
       fk('id_produk', 'Produk', 'produk', 'id_produk', 'nama_produk', { req: true, cari: true }), fk('id_toko', 'Toko', 'toko', 'id_toko', 'nama_toko', { req: true }),
       fk('id_shipper', 'Shipper', 'shipper', 'id_shipper', 'nama_shipper', { req: true }), c('tautan', 'Tautan listing', 'url', { req: true }),
@@ -141,9 +147,11 @@ export const TABEL = {
   baris_pesanan: { judul: 'Item pesanan', mo: 'MO-23, MO-30', pk: ['id_pesanan', 'no_baris'], urut: 'diperbarui_pada', desc: true,
     baca: 'v_item_pesanan', detail: 'pesanan', cari: ['kode_pesanan', 'username_tiktok', 'kode_produk', 'nama_produk'], filter: ['status', 'kondisi', 'distributor'],
     filterOpsi: { status: ENUM.stBaris, kondisi: ENUM.kondisi, distributor: ['CiG Logistics', 'Celine'] },
-    listKolom: [['kode_pesanan', 'Order ID'], ['username_tiktok', 'Username'], ['kode_produk', 'Kode'], ['nama_produk', 'Nama produk'],
+    listKolom: [['url_gambar', 'Gambar', 'gambar'], ['kode_pesanan', 'Order ID'], ['username_tiktok', 'Username'], ['kode_produk', 'Kode'], ['nama_produk', 'Nama produk'],
       ['distributor', 'Distributor'], ['qty', 'Qty', 'int'], ['harga_satuan', 'Harga', 'uang'], ['subtotal', 'Subtotal', 'uang'],
-      ['modal_satuan', 'Modal', 'uang'], ['modal_total', 'Modal total', 'uang'], ['profit', 'Profit', 'uang'], ['no_order_shipper', 'No. order CiG'],
+      ['modal_satuan', 'Modal', 'uang'], ['modal_total', 'Modal total', 'uang'], ['profit', 'Profit', 'uang'],
+      ['margin', 'Margin', 'angka', (v, r) => Number(r.subtotal) ? (100 * r.profit / r.subtotal).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + '%' : '-'],
+      ['link_produk', 'Link', 'url'], ['no_order_shipper', 'No. order CiG'],
       ['kode_batch', 'Batch'], ['status', 'Status', 'enum'], ['kondisi', 'Kondisi', 'enum'], ['wajib_lunas', 'Wajib lunas', 'bool'],
       ['nama_promo', 'Promo'], ['diperbarui_pada', 'Update', 'waktu'], ['catatan', 'Catatan']],
     info: 'Status maju sesuai urutan (BR-38). Checkout/batch/pengiriman mengubah status otomatis.',

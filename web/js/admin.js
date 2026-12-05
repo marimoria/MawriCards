@@ -100,6 +100,7 @@ function tampil(t, v) {
     case 'tgl': return tgl(v);
     case 'waktu': return tgl(v, true);
     case 'url': return h('a', { href: v, target: '_blank', rel: 'noopener' }, 'buka');
+    case 'gambar': return h('a', { href: v, target: '_blank', rel: 'noopener' }, h('img', { src: v, loading: 'lazy', alt: '', class: 'thumb' }));
     case 'json': return h('code', { class: 'small' }, JSON.stringify(v).slice(0, 80));
     default: return String(v);
   }
@@ -248,7 +249,7 @@ async function layarTabel(isi, kunci) {
   const st = { hal: 0, q: '', f: {} };
   const sumber = spec.baca || kunci;
   const kolomList = spec.listKolom
-    ? spec.listKolom.map(([k, l, t = 'teks']) => ({ k, l, t }))
+    ? spec.listKolom.map(([k, l, t = 'teks', fmt]) => ({ k, l, t, fmt }))
     : spec.kolom.filter(c => c.list);
   const fkList = spec.baca ? [] : kolomList.filter(c => c.t === 'fk' && c.refLabel !== c.refKey && !c.noEmbed);
   const select = ['*', ...fkList.map(c => `_${c.k}:${c.ref}!${c.k}(${c.sel || c.refLabel})`)].join(',');
