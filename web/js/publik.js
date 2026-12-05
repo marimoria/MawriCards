@@ -7,19 +7,24 @@ let cacheKatalog = null;     // { rows, promo: Map }
 const filter = { q: '', rarity: '', lini: '', karakter: '', tipe: '', urut: 'nama', hal: 1 };
 
 async function muatKatalog() {
-  if (cacheKatalog) return cacheKatalog;
-  // cache 10 menit di sessionStorage: harga dihitung ulang server (fn_harga_saran) dan butuh beberapa detik
-  try {
-    const c = JSON.parse(sessionStorage.getItem('mawri_katalog') || 'null');
-    if (c && Date.now() - c.t < 10 * 60 * 1000) return (cacheKatalog = c.data);
-  } catch { /* abaikan cache rusak */ }
-  const [{ data: rows, error }, { data: promo, error: e2 }] = await Promise.all([sb.rpc('fn_katalog_publik_json'), sb.rpc('fn_promo_publik')]);
-  if (error) throw error;
+  // daftar kartu di-cache 10 menit (sessionStorage); promo selalu diambil baru supaya sisa kuota tepat
+  if (!cacheKatalog) {
+    try {
+      const c = JSON.parse(sessionStorage.getItem('mawri_katalog') || 'null');
+      if (c && Date.now() - c.t < 10 * 60 * 1000) cacheKatalog = c.data;
+    } catch { /* abaikan cache rusak */ }
+  }
+  const [kat, { data: promo, error: e2 }] = await Promise.all([
+    cacheKatalog ? { data: null } : sb.rpc('fn_katalog_publik_json'), sb.rpc('fn_promo_publik')]);
+  if (!cacheKatalog) {
+    if (kat.error) throw kat.error;
+    cacheKatalog = { rows: kat.data };
+    try { sessionStorage.setItem('mawri_katalog', JSON.stringify({ t: Date.now(), data: cacheKatalog })); } catch { /* kuota penuh */ }
+  }
   if (e2) console.warn(e2);
   const pm = new Map((promo || []).map(p => [p.kode_produk, p]));
-  rows.forEach(r => { const p = pm.get(r.kode_produk); if (p) { r.harga_promo = p.harga_promo; r.promo = p; } });
-  cacheKatalog = { rows };
-  try { sessionStorage.setItem('mawri_katalog', JSON.stringify({ t: Date.now(), data: cacheKatalog })); } catch { /* kuota penuh */ }
+  cacheKatalog.rows.forEach(r => { const p = pm.get(r.kode_produk); r.promo = p || null; r.harga_promo = p ? p.harga_promo : null; });
+  cacheKatalog.promo = promo || [];
   return cacheKatalog;
 }
 
@@ -28,7 +33,7 @@ const unik = (rows, f) => [...new Set(rows.flatMap(r => f(r)).filter(Boolean))].
 // ================= KATALOG (MO-17) =================
 export async function halamanKatalog() {
   const app = mount(h('h1', {}, 'Katalog Kartu'), h('p', { class: 'sub' }, 'Jastip kartu dari China. Harga sudah termasuk ongkir sampai gudang Indonesia. Memuat katalog…'));
-  const { rows } = await muatKatalog();
+  const { rows, promo } = await muatKatalog();
   const grid = h('div', { class: 'cards' });
   const pager = h('div', { class: 'pager' });
   const info = h('p', { class: 'sub' });
@@ -67,7 +72,13 @@ export async function halamanKatalog() {
       h('span', { class: 'muted small' }, `Halaman ${filter.hal} / ${n}`),
       h('button', { class: 'btn ghost small', disabled: filter.hal >= n, onclick: () => { filter.hal++; gambar(); window.scrollTo(0, 0); } }, 'Berikutnya ›'));
   }
-  ganti(app, h('h1', {}, 'Katalog Kartu'), info, filters, grid, pager);
+  // banner promo (seperti katalog web Apps Script): nama promo, batas waktu, jumlah kartu promo
+  const grupPromo = {};
+  (promo || []).forEach(p => { (grupPromo[p.nama_promo] = grupPromo[p.nama_promo] || { selesai: p.selesai, n: 0 }).n++; });
+  const banner = Object.entries(grupPromo).map(([nama, g]) => h('div', { class: 'notice promo-banner' },
+    h('b', {}, '🔥 ' + nama), ` · harga promo untuk ${g.n} kartu sampai ${tgl(g.selesai, true)} WIB, selama kuota masih ada. `,
+    h('a', { href: '#', onclick: e => { e.preventDefault(); filter.urut = 'promo'; filter.hal = 1; halamanKatalog(); } }, 'Lihat kartu promo')));
+  ganti(app, h('h1', {}, 'Katalog Kartu'), banner, info, filters, grid, pager);
   gambar();
 }
 
@@ -82,6 +93,7 @@ function kartu(r) {
       h('div', { class: 'meta' }, r.tipe === 'SET' ? `Set isi ${r.isi_set}` : 'Satuan', r.wajib_lunas ? ' · wajib lunas' : ' · bisa DP',
         r.sisa_stok !== null ? ` · sisa ${r.sisa_stok}` : ''),
       h('div', { class: 'price' }, r.promo ? [h('s', {}, rp(r.harga_jual)), rp(r.harga_promo)] : rp(r.harga_jual)),
+      r.promo ? h('div', { class: 'meta promo-sisa' }, `Sisa kuota promo: ${r.promo.sisa}`, r.promo.boleh_dp ? ' · boleh DP' : '') : null,
       h('button', { class: 'btn small', onclick: () => { keranjang.tambah(r); toast(`${r.kode_produk} masuk keranjang`); } }, '+ Keranjang')));
 }
 

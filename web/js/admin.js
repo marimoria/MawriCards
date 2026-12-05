@@ -1,7 +1,7 @@
 // admin.js — area staf (Supabase Auth): dashboard, antrian kerja, CRUD semua tabel, aksi alur kerja, laporan, peta MO.
 import { sb, h, mount, ganti, rp, tgl, pill, label, toast, gagal, pesanError, modal, tutupModal, konfirmasi } from './core.js';
 import { TABEL, LAPORAN, MENU, PETA_MO, ENUM } from './skema.js';
-import { pesanReferral, pesanKonfirmasi, pesanPelunasan, pesanTerimaBayar, pesanKirim, bukaPesan, dataPesan, nomorWa } from './wa.js';
+import { pesanPromoGrup, pesanReferral, pesanKonfirmasi, pesanPelunasan, pesanTerimaBayar, pesanKirim, bukaPesan, dataPesan, nomorWa } from './wa.js';
 
 const C = window.MAWRI_CONFIG;
 const PER = 50;
@@ -336,10 +336,21 @@ function aksiBaris(kunci, r, muat) {
   if (spec.aksi === 'checkout') tombol.push(h('button', { class: 'btn soft small', onclick: () => isiCheckout(r, muat) }, 'Isi baris'));
   if (spec.aksi === 'batch') tombol.push(...aksiBatch(r, muat));
   if (spec.aksi === 'pengiriman') tombol.push(...aksiPengiriman(r, muat));
+  if (spec.aksi === 'promo') tombol.push(h('button', { class: 'btn ok small', onclick: () => teksPromoGrup(r) }, 'Teks grup WA'));
   if (spec.aksi === 'referral') tombol.push(h('button', { class: 'btn ok small', onclick: () => kirimKodeReferral(r) }, 'Kirim WA'));
   tombol.push(h('button', { class: 'btn ghost small', onclick: () => bukaEdit(kunci, r, muat) }, 'Ubah'));
   tombol.push(h('button', { class: 'btn danger small', onclick: () => hapusBaris(kunci, r, muat) }, 'Hapus'));
   return tombol;
+}
+
+async function teksPromoGrup(pr) {
+  const { data: sisa, error } = await sb.from('v_promo_sisa').select('*').eq('id_promo', pr.id_promo).eq('aktif', true).order('kode_produk');
+  if (error) return gagal(error);
+  if (!sisa.length) return toast('Belum ada kartu promo yang aktif untuk promo ini', true);
+  const { data: pw, error: e2 } = await sb.from('v_penawaran_harga').select('id_penawaran, kode_produk, nama_produk, harga_jual, status_akhir').in('id_penawaran', sisa.map(x => x.id_penawaran));
+  if (e2) return gagal(e2);
+  const info = new Map(pw.map(x => [x.id_penawaran, x]));
+  bukaPesan(`Update promo untuk grup WA · ${pr.nama_promo}`, pesanPromoGrup(pr, sisa.map(x => ({ ...x, ...info.get(x.id_penawaran) }))), '');
 }
 
 async function kirimKodeReferral(r) {

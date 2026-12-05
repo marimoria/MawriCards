@@ -67,6 +67,20 @@ export function pesanKirim(p) {
     + `Cek status pesanan: ${linkCek(p)}`;
 }
 
+// pr = baris promo, items = v_promo_sisa + v_penawaran_harga (nama_produk, harga_jual, status_akhir)
+export function pesanPromoGrup(pr, items) {
+  const waktu = new Date(pr.selesai).toLocaleString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+  const baris = items.map(x => {
+    const habisStok = x.status_akhir && x.status_akhir !== 'TERSEDIA';
+    const status = habisStok ? 'SOLD OUT' : Number(x.sisa) > 0
+      ? `${rp(x.harga_promo)} (normal ${rp(x.harga_jual)}) · promo ${x.terklaim}/${x.kuota} terklaim`
+      : `promo habis, harga normal ${rp(x.harga_jual)}`;
+    return `• ${x.kode_produk} ${x.nama_produk || ''}${x.boleh_dp && !habisStok ? ' (boleh DP)' : ''}\n   ${status}`;
+  });
+  return `*${pr.nama_promo}*\nHarga promo sampai ${waktu} WIB, untuk ${pr.kuota_default} klaim pertama per kartu. Setelah itu harga normal.\n\n`
+    + baris.join('\n') + `\n\nKatalog: ${situs()}#/katalog`;
+}
+
 // r = baris v_kode_referral_lengkap, ev = event_referral yang sedang berjalan (boleh kosong)
 export function pesanReferral(r, ev) {
   const persen = ev ? Number(ev.persen_diskon) : 10, maks = ev ? ev.maks_potongan : 20000, min = ev ? ev.min_belanja : 75000, hariV = ev ? ev.masa_voucher_hari : 30;
@@ -89,7 +103,7 @@ export function pesanReferral(r, ev) {
 export function bukaPesan(judul, teks, noWa, kembali) {
   const area = h('textarea', { style: { minHeight: '320px', fontSize: '.85rem' } }, teks);
   modal(h('div', {}, h('h2', { style: { marginTop: 0 } }, judul),
-    h('p', { class: 'small muted' }, 'Pesan bisa diedit dulu. "Buka WhatsApp" membuka chat ke nomor client dengan pesan ini.'),
+    h('p', { class: 'small muted' }, noWa ? 'Pesan bisa diedit dulu. "Buka WhatsApp" membuka chat ke nomor client dengan pesan ini.' : 'Pesan bisa diedit dulu. "Buka WhatsApp" membuka WhatsApp, lalu pilih grup atau chat tujuan.'),
     area,
     h('div', { class: 'actions' },
       kembali ? h('button', { class: 'btn ghost', onclick: kembali }, '‹ Kembali') : h('button', { class: 'btn ghost', onclick: tutupModal }, 'Tutup'),
