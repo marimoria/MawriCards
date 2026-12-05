@@ -163,6 +163,7 @@ export const TABEL = {
       e('kondisi', 'Kondisi', 'kondisi', { def: 'BELUM_DICEK' }), c('url_foto_kondisi', 'Foto kondisi', 'url', { list: false }),
       c('diperbarui_pada', 'Diperbarui', 'waktu', { ro: true }), c('catatan', 'Catatan', 'panjang', { list: false })] },
   pembayaran: { judul: 'Pembayaran', mo: 'MO-13, MO-20', pk: ['id_pembayaran'], urut: 'waktu_kirim', desc: true, cari: ['kode_pembayaran', 'nama_pengirim'],
+    info: 'Seperti tab Pembayaran di Google Sheets: bukti dari form bayar masuk di sini. Klik Bukti, lalu Verifikasi atau Tolak. Setelah diverifikasi, kartu pindah ke Siap checkout dan pesan WA tanda terima terbuka.',
     filter: ['status_verifikasi', 'jenis', 'metode'], aksi: 'pembayaran',
     kolom: [id('id_pembayaran'), c('kode_pembayaran', 'Kode', 'teks', { ro: true }), fk('id_pesanan', 'Pesanan', 'pesanan', 'id_pesanan', 'kode_pesanan', { req: true, cari: true }),
       e('jenis', 'Jenis', 'jenisBayar', { req: true }), c('nominal', 'Nominal', 'uang', { req: true }), e('metode', 'Metode', 'metode', { req: true }),
@@ -234,16 +235,25 @@ export const LAPORAN = {
 };
 
 // ---------- menu samping ----------
-export const MENU = [
-  ['Ringkasan', [['dashboard', 'Dashboard', 'MO-35'], ['antrian', 'Antrian kerja', ''], ['email', 'Email otomatis', ''], ['mo', 'Peta MO-01..42', '']]],
-  ['Pesanan', [['t/pesanan', 'Pesanan'], ['t/baris_pesanan', 'Item pesanan'], ['t/pembayaran', 'Pembayaran'], ['t/refund', 'Refund'], ['l/tagihan', 'Tagihan']]],
-  ['Client & referral', [['t/client', 'Client'], ['t/akun_shopee', 'Akun Shopee'], ['t/kode_referral', 'Kode referral'], ['t/voucher_referral', 'Voucher referral'], ['l/kode_status', 'Status kode'], ['t/event_referral', 'Event referral']]],
-  ['Katalog', [['t/penawaran', 'Penawaran'], ['t/produk', 'Produk'], ['t/produk_karakter', 'Karakter produk'], ['t/rarity', 'Rarity'], ['t/seri', 'Seri'], ['t/karakter', 'Karakter'], ['t/toko', 'Toko'], ['t/harga_pasar', 'Harga pasar'], ['t/promo', 'Promo'], ['t/promo_item', 'Item promo'], ['l/promo_sisa', 'Sisa promo']]],
-  ['Pengadaan', [['t/checkout_toko', 'Checkout toko'], ['t/batch', 'Batch'], ['l/batch_progres', 'Progres batch']]],
-  ['Pengiriman', [['t/pengiriman', 'Pengiriman'], ['t/pembelian_kemasan', 'Pembelian kemasan'], ['l/stok_kemasan', 'Stok kemasan']]],
-  ['Keuangan', [['t/biaya_operasional', 'Biaya operasional'], ['l/laba_bulanan', 'Laba bulanan'], ['l/kewajiban_shipper', 'Kewajiban shipper'], ['l/rekap_client', 'Rekap client']]],
-  ['Pengaturan', [['t/shipper', 'Shipper'], ['t/tarif_shipper', 'Tarif shipper'], ['t/parameter', 'Parameter'], ['t/tingkat_fee_custom', 'Fee custom'], ['t/staf', 'Staf'], ['l/riwayat', 'Riwayat status'], ['l/log_audit', 'Log audit']]]
+// Tab staf mengikuti tab Google Sheets (urut sesuai alur kerja). Setiap tab punya sub-tab untuk tabel pendukungnya.
+// [id, label tab, [[rute, label sub-tab], ...]]  rute: 't/<tabel>' CRUD, 'l/<laporan>' laporan, atau layar khusus.
+export const TAB_STAF = [
+  ['beranda', 'Beranda', [['dashboard', 'Ringkasan'], ['antrian', 'Perlu dikerjakan']]],
+  ['pesanan', 'Pesanan', [['t/pesanan', 'Pesanan'], ['t/refund', 'Refund']]],
+  ['item', 'Item Pesanan', [['t/baris_pesanan', 'Item pesanan'], ['t/checkout_toko', 'Checkout toko'], ['t/batch', 'Batch distributor'], ['l/batch_progres', 'Progres batch']]],
+  ['pembayaran', 'Pembayaran', [['t/pembayaran', 'Pembayaran'], ['l/tagihan', 'Tagihan']]],
+  ['pengiriman', 'Pengiriman', [['t/pengiriman', 'Pengiriman'], ['t/pembelian_kemasan', 'Beli kemasan'], ['l/stok_kemasan', 'Stok kemasan']]],
+  ['katalog', 'Katalog Internal', [['t/penawaran', 'Listing'], ['t/produk', 'Produk'], ['t/harga_pasar', 'Harga lama'], ['t/toko', 'Toko'],
+    ['t/produk_karakter', 'Karakter produk'], ['t/karakter', 'Karakter'], ['t/seri', 'Seri'], ['t/rarity', 'Rarity']]],
+  ['referral', 'Kode Referral', [['t/kode_referral', 'Kode referral'], ['t/voucher_referral', 'Voucher'], ['t/event_referral', 'Event'], ['l/kode_status', 'Efektivitas']]],
+  ['promo', 'Promo Klaim', [['t/promo', 'Promo'], ['t/promo_item', 'Kartu promo'], ['l/promo_sisa', 'Sisa kuota']]],
+  ['pelanggan', 'Pelanggan', [['t/client', 'Pelanggan'], ['t/akun_shopee', 'Akun Shopee'], ['l/rekap_client', 'Rekap belanja']]],
+  ['keuangan', 'Keuangan', [['l/laba_bulanan', 'Laba bulanan'], ['t/biaya_operasional', 'Biaya operasional'], ['l/kewajiban_shipper', 'Kewajiban shipper']]],
+  ['pengaturan', 'Pengaturan', [['t/parameter', 'Parameter'], ['t/tarif_shipper', 'Tarif shipper'], ['t/shipper', 'Shipper'], ['t/tingkat_fee_custom', 'Fee custom'],
+    ['email', 'Email otomatis'], ['t/staf', 'Staf'], ['l/riwayat', 'Riwayat status'], ['l/log_audit', 'Log audit'], ['mo', 'Peta MO']]]
 ];
+// MENU lama (dipakai peta MO): daftar datar semua rute
+export const MENU = TAB_STAF.map(([, l, subs]) => [l, subs]);
 
 // MO → layar (sesuai 11_MO_queries.sql)
 export const PETA_MO = [
