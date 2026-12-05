@@ -67,6 +67,24 @@ export function pesanKirim(p) {
     + `Cek status pesanan: ${linkCek(p)}`;
 }
 
+// r = baris v_kode_referral_lengkap, ev = event_referral yang sedang berjalan (boleh kosong)
+export function pesanReferral(r, ev) {
+  const persen = ev ? Number(ev.persen_diskon) : 10, maks = ev ? ev.maks_potongan : 20000, min = ev ? ev.min_belanja : 75000, hariV = ev ? ev.masa_voucher_hari : 30;
+  return `Hai ${r.pemilik}! 💜 Makasih udah gabung komunitas MawriCards~\n\nKode referral kamu: *${r.kode}*\n\n`
+    + '*⚠️ PENTING, baca dulu ya:*\n'
+    + `1. Min. belanja *${rp(min)}* (harga kartu, sebelum ongkir) supaya kode bisa dipakai.\n`
+    + `2. Diskon *${persen}%*, maks. potongan *${rp(maks)}* per orang.\n`
+    + `3. Kode cuma bisa dipakai *1x* dan *hanya selama event*${ev ? ` (sampai ${hari(ev.selesai)})` : ''}.\n`
+    + '4. *Nggak bisa pakai kode sendiri.* Kalau kamu pakai kode teman, kodemu jadi hangus. Kalau kodemu sudah dipakai teman, kamu nggak bisa pakai kode orang lain.\n'
+    + '5. Nggak bisa digabung promo lain, dan diskon cuma untuk harga kartu (bukan ongkir).\n\n'
+    + '*Cara kerjanya:*\n'
+    + `• Kasih kode ini ke 1 teman. Dia tulis *${r.kode}* di form order → langsung dapat diskon ${persen}%.\n`
+    + `• Setelah paket temanmu sampai, kamu dapat voucher ${persen}% buat order berikutnya (berlaku ${hariV} hari).\n`
+    + '• Kalau pesanan temanmu di-refund penuh, voucher kamu batal.\n\n'
+    + 'Jangan post kode ini di publik ya 🤫 Pemakaian yang mencurigakan (akun, rekening, alamat, atau akun Shopee yang sama) = blacklist & diskon batal.\nHappy collecting! 🦄'
+    + (ev ? '' : '\n\n(Catatan staf: sedang tidak ada event referral, angka di atas memakai nilai default.)');
+}
+
 // Kotak pesan: bisa diedit, disalin, atau dibuka langsung di WhatsApp
 export function bukaPesan(judul, teks, noWa, kembali) {
   const area = h('textarea', { style: { minHeight: '320px', fontSize: '.85rem' } }, teks);

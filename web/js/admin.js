@@ -1,7 +1,7 @@
 // admin.js — area staf (Supabase Auth): dashboard, antrian kerja, CRUD semua tabel, aksi alur kerja, laporan, peta MO.
 import { sb, h, mount, ganti, rp, tgl, pill, label, toast, gagal, pesanError, modal, tutupModal, konfirmasi } from './core.js';
 import { TABEL, LAPORAN, MENU, PETA_MO, ENUM } from './skema.js';
-import { pesanKonfirmasi, pesanPelunasan, pesanTerimaBayar, pesanKirim, bukaPesan, dataPesan, nomorWa } from './wa.js';
+import { pesanReferral, pesanKonfirmasi, pesanPelunasan, pesanTerimaBayar, pesanKirim, bukaPesan, dataPesan, nomorWa } from './wa.js';
 
 const C = window.MAWRI_CONFIG;
 const PER = 50;
@@ -300,7 +300,15 @@ async function layarTabel(isi, kunci) {
         if (error) return gagal(error);
         toast(`Katalog publik diperbarui (${data} kartu)`);
       } }, 'Segarkan katalog') : null,
-      h('button', { class: 'btn', onclick: () => formTabel(kunci, null, {}, muat) }, '+ Tambah')),
+      h('button', { class: 'btn', onclick: async () => {
+        let isiAwal = {};
+        if (spec.prefillBaru === 'kode_acak') {
+          const { data, error } = await sb.rpc('fn_kode_referral_acak');
+          if (error) return gagal(error);
+          isiAwal = { kode: data };
+        }
+        formTabel(kunci, null, isiAwal, muat);
+      } }, '+ Tambah')),
     h('div', { class: 'tbl-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, kolomList.map(c => h('th', { class: kelasNum(c.t) }, c.l)), h('th', {}))), tbody)));
   muat();
@@ -327,9 +335,17 @@ function aksiBaris(kunci, r, muat) {
   if (spec.aksi === 'checkout') tombol.push(h('button', { class: 'btn soft small', onclick: () => isiCheckout(r, muat) }, 'Isi baris'));
   if (spec.aksi === 'batch') tombol.push(...aksiBatch(r, muat));
   if (spec.aksi === 'pengiriman') tombol.push(...aksiPengiriman(r, muat));
+  if (spec.aksi === 'referral') tombol.push(h('button', { class: 'btn ok small', onclick: () => kirimKodeReferral(r) }, 'Kirim WA'));
   tombol.push(h('button', { class: 'btn ghost small', onclick: () => bukaEdit(kunci, r, muat) }, 'Ubah'));
   tombol.push(h('button', { class: 'btn danger small', onclick: () => hapusBaris(kunci, r, muat) }, 'Hapus'));
   return tombol;
+}
+
+async function kirimKodeReferral(r) {
+  const sekarang = new Date().toISOString();
+  const { data, error } = await sb.from('event_referral').select('*').lte('mulai', sekarang).gte('selesai', sekarang).order('mulai', { ascending: false }).limit(1);
+  if (error) return gagal(error);
+  bukaPesan(`Kode referral · ${r.kode}`, pesanReferral(r, data?.[0]), r.no_whatsapp);
 }
 
 // ======================= AKSI ALUR KERJA =======================

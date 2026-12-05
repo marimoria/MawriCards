@@ -232,3 +232,37 @@ SELECT b.bulan, COALESCE(ps.pesanan, 0) AS pesanan, COALESCE(ps.omzet, 0) AS omz
 FROM bln b LEFT JOIN ps USING (bulan) LEFT JOIN dm USING (bulan);
 
 GRANT SELECT ON v_dashboard, v_progres_kartu, v_ringkas_distributor, v_kurs_tarif_aktif, v_referral_terpakai, v_ringkas_6_bulan TO authenticated;
+
+-- =====================================================================
+-- revisi_19_kode_referral_situs: kode acak + daftar kode seperti tab "Kode Referral"
+-- =====================================================================
+-- Kode acak: konsonan + angka 2-9 (tanpa vokal, tanpa O/0/I/1), minimal 1 huruf dan 1 angka, belum dipakai
+CREATE OR REPLACE FUNCTION fn_kode_referral_acak(p_panjang int DEFAULT 6)
+RETURNS varchar LANGUAGE plpgsql VOLATILE SET search_path = public AS $$
+DECLARE
+  huruf constant text := 'BCDFGHJKMNPQRSTVWXYZ23456789';
+  n int := LEAST(GREATEST(COALESCE(p_panjang, 6), 5), 10);
+  k text;
+BEGIN
+  LOOP
+    SELECT string_agg(substr(huruf, 1 + floor(random() * length(huruf))::int, 1), '') INTO k FROM generate_series(1, n);
+    EXIT WHEN k ~ '[A-Z]' AND k ~ '[0-9]' AND NOT EXISTS (SELECT 1 FROM kode_referral WHERE kode = k);
+  END LOOP;
+  RETURN k;
+END $$;
+REVOKE EXECUTE ON FUNCTION fn_kode_referral_acak(int) FROM public, anon;
+GRANT EXECUTE ON FUNCTION fn_kode_referral_acak(int) TO authenticated;
+
+-- Satu baris per kode seperti tab "Kode Referral"
+CREATE OR REPLACE VIEW v_kode_referral_lengkap WITH (security_invoker = true) AS
+SELECT kr.id_kode, kr.kode, kr.id_client, c.username_tiktok AS pemilik, c.no_whatsapp, kr.dibuat_pada, kr.aktif,
+       s.dipakai_oleh, s.dipakai_di, s.status_kode, pk.tiba_gudang_pada AS paket_teman_tiba,
+       v.status AS status_voucher, v.berlaku_sampai, pv.kode_pesanan AS voucher_dipakai_di, pk.diskon_referral AS diskon_teman
+FROM kode_referral kr
+JOIN client c ON c.id_client = kr.id_client
+JOIN v_kode_referral_status s ON s.id_kode = kr.id_kode
+LEFT JOIN pesanan pk ON pk.kode_pesanan = s.dipakai_di
+LEFT JOIN LATERAL (SELECT vr.id_voucher, vr.status, vr.berlaku_sampai FROM voucher_referral vr WHERE vr.id_kode = kr.id_kode
+                   ORDER BY vr.id_voucher DESC LIMIT 1) v ON true
+LEFT JOIN pesanan pv ON pv.id_voucher = v.id_voucher;
+GRANT SELECT ON v_kode_referral_lengkap TO authenticated;
