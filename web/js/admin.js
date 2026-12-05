@@ -718,7 +718,15 @@ async function layarDashboard(isi) {
         blok('Per distributor', tabelSederhana(ds.length ? [...ds, tot] : [], [['distributor', 'Distributor'], ['kartu', 'Kartu', 'int'], ['omzet', 'Omzet', 'uang'], ['modal', 'Modal', 'uang'], ['profit', 'Profit', 'uang'], ['margin_persen', 'Margin %', 'angka']])),
         blok('Kurs & tarif aktif',
           tabelSederhana(data(kurs).map(r => ({ ...r, tampil: r.nilai == null ? '-' : r.rupiah ? rp(r.nilai) : nf.format(r.nilai) })), [['nama', 'Komponen'], ['tampil', 'Nilai']]),
-          h('p', { class: 'small muted' }, 'Ubah di ', h('a', { href: '#/staf/t/parameter' }, 'Parameter'), ' atau ', h('a', { href: '#/staf/t/tarif_shipper' }, 'Tarif shipper'), '.')))),
+          h('div', { class: 'row' },
+            h('button', { class: 'btn soft small', onclick: async e => {
+              e.target.disabled = true;
+              const { data: v, error } = await sb.rpc('fn_perbarui_kurs_live');
+              e.target.disabled = false;
+              if (error) return gagal(error);
+              toast(`Kurs CNY live: ${nf.format(v)}`); muatUlang();
+            } }, 'Perbarui kurs live sekarang'),
+            h('span', { class: 'small muted' }, 'Kurs live diperbarui otomatis tiap hari pukul 08.00 WIB. Ubah lainnya di ', h('a', { href: '#/staf/t/parameter' }, 'Parameter'), ' atau ', h('a', { href: '#/staf/t/tarif_shipper' }, 'Tarif shipper'), '.'))))),
     blok('Pembayaran belum diverifikasi', data(bayar).length
       ? tabelAksi(data(bayar).map(r => ({ ...r, kode: r.pesanan?.kode_pesanan, username: r.pesanan?.client?.username_tiktok })),
         [['kode', 'Order ID'], ['username', 'Username'], ['jenis', 'Jenis'], ['nominal', 'Nominal', 'uang'], ['waktu_kirim', 'Waktu', 'waktu'], ['kode_pembayaran', 'ID Bayar']],

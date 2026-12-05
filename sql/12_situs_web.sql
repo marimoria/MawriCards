@@ -303,3 +303,38 @@ LEFT JOIN toko t ON t.id_toko = pw.id_toko
 LEFT JOIN checkout_toko ck ON ck.id_checkout = b.id_checkout
 LEFT JOIN batch bt ON bt.id_batch = b.id_batch
 LEFT JOIN promo pm ON pm.id_promo = b.id_promo;
+
+-- =====================================================================
+-- revisi_22_kurs_live: kurs CNY ke IDR otomatis (pengganti GOOGLEFINANCE di Google Sheets)
+-- =====================================================================
+-- Ambil kurs dari api.frankfurter.app (data ECB), cadangan open.er-api.com.
+-- Baris baru di parameter (berversi) hanya bila nilainya berubah. Dipanggil pg_cron tiap hari dan tombol staf.
+CREATE OR REPLACE FUNCTION fn_perbarui_kurs_live()
+RETURNS numeric LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions SET statement_timeout = '30s' AS $$
+DECLARE r record; v numeric; lama numeric := fn_param('KURS_CNY_LIVE');
+BEGIN
+  IF auth.uid() IS NOT NULL AND COALESCE(fn_peran_aktif(), '') NOT IN ('OWNER', 'PROCUREMENT') THEN
+    RAISE EXCEPTION 'Hanya Owner atau Procurement yang dapat memperbarui kurs';
+  END IF;
+  PERFORM http_set_curlopt('CURLOPT_TIMEOUT', '10');
+  BEGIN
+    SELECT * INTO r FROM http_get('https://api.frankfurter.app/latest?from=CNY&to=IDR');
+    IF r.status = 200 THEN v := (r.content::jsonb #>> '{rates,IDR}')::numeric; END IF;
+  EXCEPTION WHEN OTHERS THEN v := NULL;
+  END;
+  IF v IS NULL THEN
+    SELECT * INTO r FROM http_get('https://open.er-api.com/v6/latest/CNY');
+    IF r.status = 200 THEN v := (r.content::jsonb #>> '{rates,IDR}')::numeric; END IF;
+  END IF;
+  IF v IS NULL OR v < 1000 OR v > 10000 THEN
+    RAISE EXCEPTION 'Kurs CNY tidak bisa diambil (nilai %)', v;
+  END IF;
+  v := round(v, 2);
+  IF lama IS DISTINCT FROM v THEN
+    INSERT INTO parameter (nama_parameter, nilai, berlaku_mulai, ditetapkan_oleh) VALUES ('KURS_CNY_LIVE', v, now(), fn_staf_aktif());
+  END IF;
+  RETURN v;
+END $$;
+REVOKE EXECUTE ON FUNCTION fn_perbarui_kurs_live() FROM public, anon;
+GRANT EXECUTE ON FUNCTION fn_perbarui_kurs_live() TO authenticated;
+SELECT cron.schedule('kurs-cny-live', '0 1 * * *', 'SELECT public.fn_perbarui_kurs_live()');   -- 08.00 WIB
