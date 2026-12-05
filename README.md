@@ -45,13 +45,13 @@ Jalankan berurutan dari folder `sql/`:
 | `05_rls.sql` | Row Level Security per peran staf, client, dan pengunjung. |
 | `06_seed.sql` | Data acuan: rarity, seri, karakter, shipper dan tarif, parameter, fee custom, event referral, harga pasar. |
 | `07_import_katalog.sql` | Katalog Internal dashboard (3.104 listing, 1.838 produk, 11 toko) sebagai data lengkap. |
-| `07_import_katalog_http.sql` | Alternatif 07: mengambil CSV katalog langsung dari Google Sheets lewat ekstensi `http`. |
+| `08_import_pesanan.sql` | Data operasional dari dashboard: client, akun Shopee, kode referral, 2 pesanan, item, pembayaran, promo. Data pribadi client disamarkan di repo ini; yang dijalankan di Supabase memakai data asli. |
 | `09_hak_akses.sql` | GRANT untuk peran API (`anon`, `authenticated`, `service_role`) dan penutupan fungsi internal. |
 | `10_bucket_cron.sql` | Bucket privat `bukti-bayar`, jadwal `pg_cron` pembatalan DP, perbaikan search_path. |
 | `11_MO_queries.sql` | Satu query untuk setiap Management Objective MO-01 sampai MO-42. |
 | `12_situs_web.sql` | Semua perubahan untuk situs (revisi 13-23): RPC publik dan staf, trigger kaskade `SECURITY DEFINER`, cache katalog, view seperti tab Google Sheets (Pesanan, Item, Beranda, Kode Referral), pesanan manual, kurs CNY live, dan email otomatis (Brevo). |
 
-Skrip 08 (impor pesanan, client, dan pembayaran asli) tidak disertakan karena berisi data pribadi client.
+Folder [`sql/alternatif/`](sql/alternatif/) berisi `07_import_katalog_http.sql`, cara lain menjalankan 07: mengambil CSV katalog langsung dari Google Sheets lewat ekstensi `http`. Cukup pilih salah satu.
 
 ### Sinkron dengan Supabase
 
@@ -61,8 +61,8 @@ Setiap perubahan database dicatat dua kali: sebagai migrasi di Supabase (Databas
 |---|---|
 | `arsip_fase3` | `00_arsip_fase3.sql` |
 | `revisi_01_schema` .. `revisi_06_seed` | `01_schema.sql` .. `06_seed.sql` |
-| `ekstensi_http_impor`, `impor_katalog_dashboard` | `07_import_katalog.sql`, `07_import_katalog_http.sql` |
-| `impor_pesanan_dashboard` | skrip 08, tidak disertakan (data pribadi) |
+| `ekstensi_http_impor`, `impor_katalog_dashboard` | `07_import_katalog.sql` (atau `alternatif/07_import_katalog_http.sql`) |
+| `impor_pesanan_dashboard` | `08_import_pesanan.sql` (data pribadi disamarkan) |
 | `revisi_09_kunci_fungsi` .. `revisi_11_hak_fungsi_peran` | `09_hak_akses.sql` |
 | `revisi_12_bucket_cron` | `10_bucket_cron.sql` |
 | `revisi_13_situs_web` .. `revisi_24_kunci_email_dashboard` | `12_situs_web.sql` (satu bagian per migrasi, diberi judul nama migrasinya) |
