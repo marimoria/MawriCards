@@ -9,7 +9,7 @@ Basis data dan situs web jastip kartu MawriCards, Proyek Basis Data Kelompok 7.
 
 ## Situs web
 
-Alamat: **https://marimoria.github.io/MawriCards/** (di-deploy otomatis oleh GitHub Actions setiap ada perubahan di `web/` pada `main`).
+Alamat: **https://marimoria.github.io/MawriCards/** (di-deploy otomatis oleh GitHub Actions setiap push ke `main`).
 
 | Halaman | Pengguna | Operasi | Objek database |
 |---|---|---|---|
