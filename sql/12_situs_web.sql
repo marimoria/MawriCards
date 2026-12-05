@@ -157,3 +157,78 @@ LEFT JOIN checkout_toko ck ON ck.id_checkout = b.id_checkout
 LEFT JOIN batch bt ON bt.id_batch = b.id_batch
 LEFT JOIN promo pm ON pm.id_promo = b.id_promo;
 GRANT SELECT ON v_item_pesanan TO authenticated;
+
+-- =====================================================================
+-- revisi_18_beranda: blok tab "Beranda" Google Sheets untuk dashboard situs
+-- =====================================================================
+-- Kartu ringkasan tambahan (kolom baru di akhir v_dashboard)
+CREATE OR REPLACE VIEW v_dashboard WITH (security_invoker = true) AS
+SELECT count(*) AS total_pesanan,
+       count(*) FILTER (WHERE progres_pesanan <> ALL (ARRAY['SELESAI', 'DIBATALKAN'])) AS pesanan_berjalan,
+       COALESCE(sum(total_tagihan) FILTER (WHERE progres_pesanan <> 'DIBATALKAN'), 0) AS omzet,
+       COALESCE(sum(dibayar), 0) AS dana_masuk,
+       COALESCE(sum(sisa_tagihan) FILTER (WHERE progres_pesanan <> 'DIBATALKAN'), 0) AS sisa_tagihan,
+       COALESCE(sum(laba_estimasi) FILTER (WHERE progres_pesanan <> 'DIBATALKAN'), 0) AS profit_estimasi,
+       (SELECT count(*) FROM pembayaran WHERE status_verifikasi = 'MENUNGGU') AS pembayaran_belum_dicek,
+       (SELECT COALESCE(sum(qty), 0) FROM baris_pesanan WHERE status = 'SIAP_CHECKOUT') AS kartu_siap_checkout,
+       count(*) FILTER (WHERE status_bayar IN ('BELUM_BAYAR', 'DP_KURANG') AND progres_pesanan NOT IN ('MENUNGGU_KONFIRMASI', 'DIBATALKAN')) AS belum_bayar_dp_kurang,
+       count(*) FILTER (WHERE status_bayar = 'LUNAS' AND progres_pesanan = 'TIBA_DI_GUDANG_ID') AS pesanan_siap_kirim,
+       (SELECT count(*) FROM penawaran WHERE status = 'TERSEDIA') AS produk_di_katalog,
+       (SELECT count(*) FROM v_kode_referral_status WHERE status_kode = 'AKTIF') AS kode_referral_aktif
+FROM v_pesanan_tagihan;
+
+-- Progres kartu per status, urut sesuai alur
+CREATE OR REPLACE VIEW v_progres_kartu WITH (security_invoker = true) AS
+SELECT s.status, s.urutan, COALESCE(sum(b.qty), 0) AS kartu
+FROM unnest(ARRAY['MENUNGGU_KONFIRMASI', 'MENUNGGU_PEMBAYARAN', 'SIAP_CHECKOUT', 'SUDAH_CHECKOUT', 'DI_GUDANG_CHINA',
+                  'DALAM_PENERBANGAN', 'TIBA_DI_BATAM', 'BATAM_KE_GUDANG_ID', 'TIBA_DI_GUDANG_ID', 'DIKEMAS', 'DIKIRIM', 'SELESAI'])
+     WITH ORDINALITY AS s(status, urutan)
+LEFT JOIN baris_pesanan b ON b.status = s.status
+GROUP BY s.status, s.urutan;
+
+-- Ringkasan per distributor (kartu yang tidak batal/refund)
+CREATE OR REPLACE VIEW v_ringkas_distributor WITH (security_invoker = true) AS
+SELECT sh.nama_shipper AS distributor, COALESCE(sum(i.qty), 0) AS kartu, COALESCE(sum(i.subtotal), 0) AS omzet,
+       COALESCE(sum(i.modal_total), 0) AS modal, COALESCE(sum(i.profit), 0) AS profit,
+       CASE WHEN COALESCE(sum(i.subtotal), 0) = 0 THEN 0 ELSE round(100 * sum(i.profit) / sum(i.subtotal), 1) END AS margin_persen
+FROM shipper sh
+LEFT JOIN v_item_pesanan i ON i.distributor = sh.nama_shipper AND i.status NOT IN ('DIBATALKAN', 'DIREFUND')
+GROUP BY sh.id_shipper, sh.nama_shipper;
+
+-- Kurs & tarif yang sedang berlaku
+CREATE OR REPLACE VIEW v_kurs_tarif_aktif WITH (security_invoker = true) AS
+SELECT * FROM (VALUES
+  (1, 'Kurs CNY ke IDR (live)', fn_param('KURS_CNY_LIVE'), false),
+  (2, 'Kurs dipakai untuk CiG', fn_kurs_shipper((SELECT id_shipper FROM shipper WHERE nama_shipper = 'CiG Logistics'), now()), false),
+  (3, 'CiG udara (Rp/kg)', fn_tarif((SELECT id_shipper FROM shipper WHERE nama_shipper = 'CiG Logistics'), 'UDARA_PER_KG', now()), true),
+  (4, 'J&T Batam ke rumah (Rp/kg)', fn_tarif((SELECT id_shipper FROM shipper WHERE nama_shipper = 'CiG Logistics'), 'LASTMILE_PER_KG', now()), true),
+  (5, 'Kurs custom CO', fn_param('KURS_CUSTOM'), false),
+  (6, 'Kurs Celine', fn_kurs_shipper((SELECT id_shipper FROM shipper WHERE nama_shipper = 'Celine'), now()), false)
+) AS t(urutan, nama, nilai, rupiah);
+
+-- Kode referral yang sudah dipakai, dengan status voucher pemiliknya
+CREATE OR REPLACE VIEW v_referral_terpakai WITH (security_invoker = true) AS
+SELECT s.kode, s.pemilik, s.dipakai_oleh, s.dipakai_di, s.status_kode, v.status AS status_voucher, v.berlaku_sampai
+FROM v_kode_referral_status s
+LEFT JOIN LATERAL (SELECT vr.status, vr.berlaku_sampai FROM voucher_referral vr WHERE vr.id_kode = s.id_kode
+                   ORDER BY vr.id_voucher DESC LIMIT 1) v ON true
+WHERE s.dipakai_di IS NOT NULL;
+
+-- 6 bulan terakhir (WIB), termasuk bulan tanpa pesanan
+CREATE OR REPLACE VIEW v_ringkas_6_bulan WITH (security_invoker = true) AS
+WITH bln AS (
+  SELECT generate_series(date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta') - interval '5 months',
+                         date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta'), interval '1 month')::date AS bulan
+), ps AS (
+  SELECT date_trunc('month', waktu_pesan AT TIME ZONE 'Asia/Jakarta')::date AS bulan, count(*) AS pesanan,
+         sum(total_tagihan) AS omzet, sum(laba_estimasi) AS profit_estimasi
+  FROM v_pesanan_tagihan WHERE progres_pesanan <> 'DIBATALKAN' GROUP BY 1
+), dm AS (
+  SELECT date_trunc('month', waktu_kirim AT TIME ZONE 'Asia/Jakarta')::date AS bulan, sum(nominal) AS dana_masuk
+  FROM pembayaran WHERE status_verifikasi = 'TERVERIFIKASI' GROUP BY 1
+)
+SELECT b.bulan, COALESCE(ps.pesanan, 0) AS pesanan, COALESCE(ps.omzet, 0) AS omzet,
+       COALESCE(ps.profit_estimasi, 0) AS profit_estimasi, COALESCE(dm.dana_masuk, 0) AS dana_masuk
+FROM bln b LEFT JOIN ps USING (bulan) LEFT JOIN dm USING (bulan);
+
+GRANT SELECT ON v_dashboard, v_progres_kartu, v_ringkas_distributor, v_kurs_tarif_aktif, v_referral_terpakai, v_ringkas_6_bulan TO authenticated;

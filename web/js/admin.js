@@ -567,24 +567,61 @@ async function layarLaporan(isi, kunci) {
 // ======================= DASHBOARD & ANTRIAN =======================
 async function layarDashboard(isi) {
   ganti(isi, h('div', { class: 'mo' }, 'MO-35'), h('h1', {}, 'Dashboard'), h('div', { class: 'loading' }, 'Memuat…'));
-  const [d, laba, siap] = await Promise.all([
+  const [d, progres, dist, kurs, ref, bayar, bulan, siap] = await Promise.all([
     sb.from('v_dashboard').select('*').single(),
-    sb.from('v_laba_bulanan').select('*').order('bulan', { ascending: false }).limit(6),
+    sb.from('v_progres_kartu').select('*').order('urutan'),
+    sb.from('v_ringkas_distributor').select('*').order('distributor', { ascending: false }),
+    sb.from('v_kurs_tarif_aktif').select('*').order('urutan'),
+    sb.from('v_referral_terpakai').select('*'),
+    sb.from('pembayaran').select('*, pesanan(kode_pesanan, client(username_tiktok))').eq('status_verifikasi', 'MENUNGGU').order('waktu_kirim'),
+    sb.from('v_ringkas_6_bulan').select('*').order('bulan'),
     sb.from('v_batch_progres').select('*').eq('status', 'MENGUMPULKAN')
   ]);
   if (d.error) return ganti(isi, h('h1', {}, 'Dashboard'), h('div', { class: 'notice bad' }, pesanError(d.error)));
   const x = d.data;
   const stat = (k, v, href) => h(href ? 'a' : 'div', { class: 'stat', href, style: { textDecoration: 'none', color: 'inherit' } }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v));
-  ganti(isi, h('div', { class: 'mo' }, 'MO-35'), h('h1', {}, 'Dashboard'), h('p', { class: 'sub' }, `Halo ${sesi.nama}. Ringkasan dari view v_dashboard.`),
+  const blok = (judul, ...isiBlok) => h('div', { class: 'card' }, h('h2', { style: { marginTop: 0 } }, judul), ...isiBlok);
+  const data = res => res.error ? [] : (res.data || []);
+  const maks = Math.max(1, ...data(progres).map(r => Number(r.kartu)));
+  const ds = data(dist), tot = ds.reduce((a, r) => ({ kartu: a.kartu + +r.kartu, omzet: a.omzet + +r.omzet, modal: a.modal + +r.modal, profit: a.profit + +r.profit }), { kartu: 0, omzet: 0, modal: 0, profit: 0 });
+  tot.distributor = 'Total'; tot.margin_persen = tot.omzet ? Math.round(1000 * tot.profit / tot.omzet) / 10 : 0;
+  const nf = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+  const namaBulan = b => new Date(b + 'T00:00:00').toLocaleDateString('id-ID', { month: 'short', year: 'numeric' });
+  const muatUlang = () => layarDashboard(isi);
+
+  ganti(isi, h('div', { class: 'mo' }, 'MO-35'), h('h1', {}, 'Dashboard'),
+    h('p', { class: 'sub' }, `Halo ${sesi.nama}. Sama seperti tab Beranda di Google Sheets, semua angka dihitung otomatis dari database.`),
+    h('h2', {}, 'Ringkasan'),
     h('div', { class: 'stats' },
-      stat('Total pesanan', x.total_pesanan, '#/staf/t/pesanan'), stat('Pesanan berjalan', x.pesanan_berjalan, '#/staf/l/tagihan'),
+      stat('Total pesanan', x.total_pesanan, '#/staf/t/pesanan'), stat('Pesanan berjalan', x.pesanan_berjalan, '#/staf/t/pesanan'),
       stat('Omzet', rp(x.omzet)), stat('Dana masuk', rp(x.dana_masuk)), stat('Sisa tagihan', rp(x.sisa_tagihan), '#/staf/l/tagihan'),
-      stat('Profit estimasi', rp(x.profit_estimasi)), stat('Pembayaran belum dicek', x.pembayaran_belum_dicek, '#/staf/t/pembayaran'),
-      stat('Kartu siap checkout', x.kartu_siap_checkout, '#/staf/antrian')),
-    h('h2', {}, 'Batch sedang mengumpulkan (minimal 1 kg)'),
-    tabelSederhana(siap.data || [], [['kode_batch', 'Batch'], ['nama_shipper', 'Shipper'], ['jumlah_kartu', 'Kartu', 'int'], ['berat_estimasi_kg', 'Berat est. (kg)', 'angka'], ['min_berat_kg', 'Min (kg)', 'angka']]),
-    h('h2', {}, 'Laba bersih 6 bulan terakhir'),
-    tabelSederhana(laba.data || [], LAPORAN.laba_bulanan.kolom));
+      stat('Profit estimasi', rp(x.profit_estimasi)),
+      stat('Pembayaran belum dicek', x.pembayaran_belum_dicek, '#/staf/t/pembayaran'), stat('Belum bayar / DP kurang', x.belum_bayar_dp_kurang ?? '-', '#/staf/t/pesanan'),
+      stat('Kartu siap checkout', x.kartu_siap_checkout, '#/staf/antrian'), stat('Pesanan siap kirim', x.pesanan_siap_kirim ?? '-', '#/staf/antrian'),
+      stat('Produk di katalog', x.produk_di_katalog ?? '-', '#/staf/t/penawaran'), stat('Kode referral aktif', x.kode_referral_aktif ?? '-', '#/staf/t/kode_referral')),
+    h('div', { class: 'grid2' },
+      blok('Progres kartu',
+        h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Status'), h('th', { class: 'num' }, 'Kartu'), h('th', { style: { width: '45%' } }, 'Grafik'))),
+          h('tbody', {}, data(progres).map(r => h('tr', {}, h('td', {}, label(r.status)), h('td', { class: 'num' }, r.kartu),
+            h('td', {}, h('div', { class: 'bar' }, h('span', { style: { width: `${100 * r.kartu / maks}%` } }))))))))),
+      h('div', {},
+        blok('Per distributor', tabelSederhana(ds.length ? [...ds, tot] : [], [['distributor', 'Distributor'], ['kartu', 'Kartu', 'int'], ['omzet', 'Omzet', 'uang'], ['modal', 'Modal', 'uang'], ['profit', 'Profit', 'uang'], ['margin_persen', 'Margin %', 'angka']])),
+        blok('Kurs & tarif aktif',
+          tabelSederhana(data(kurs).map(r => ({ ...r, tampil: r.nilai == null ? '-' : r.rupiah ? rp(r.nilai) : nf.format(r.nilai) })), [['nama', 'Komponen'], ['tampil', 'Nilai']]),
+          h('p', { class: 'small muted' }, 'Ubah di ', h('a', { href: '#/staf/t/parameter' }, 'Parameter'), ' atau ', h('a', { href: '#/staf/t/tarif_shipper' }, 'Tarif shipper'), '.')))),
+    blok('Pembayaran belum diverifikasi', data(bayar).length
+      ? tabelAksi(data(bayar).map(r => ({ ...r, kode: r.pesanan?.kode_pesanan, username: r.pesanan?.client?.username_tiktok })),
+        [['kode', 'Order ID'], ['username', 'Username'], ['jenis', 'Jenis'], ['nominal', 'Nominal', 'uang'], ['waktu_kirim', 'Waktu', 'waktu'], ['kode_pembayaran', 'ID Bayar']],
+        r => aksiPembayaran(r, muatUlang))
+      : h('div', { class: 'notice ok' }, 'Semua pembayaran sudah dicek.')),
+    blok('Kode referral terpakai', data(ref).length
+      ? tabelSederhana(data(ref), [['kode', 'Kode'], ['pemilik', 'Pemilik'], ['dipakai_oleh', 'Dipakai oleh'], ['dipakai_di', 'Order ID'], ['status_kode', 'Status kode', 'enum'], ['status_voucher', 'Status voucher', 'enum'], ['berlaku_sampai', 'Berlaku s.d.', 'tgl']])
+      : h('div', { class: 'notice' }, 'Belum ada kode yang dipakai.')),
+    blok('6 bulan terakhir', tabelSederhana(data(bulan).map(r => ({ ...r, nama: namaBulan(r.bulan) })),
+      [['nama', 'Bulan'], ['pesanan', 'Pesanan', 'int'], ['omzet', 'Omzet', 'uang'], ['profit_estimasi', 'Profit estimasi', 'uang'], ['dana_masuk', 'Dana masuk', 'uang']])),
+    blok('Batch sedang mengumpulkan (minimal 1 kg)',
+      tabelSederhana(data(siap), [['kode_batch', 'Batch'], ['nama_shipper', 'Shipper'], ['jumlah_kartu', 'Kartu', 'int'], ['berat_estimasi_kg', 'Berat est. (kg)', 'angka'], ['min_berat_kg', 'Min (kg)', 'angka']])),
+    h('p', { class: 'small muted' }, 'Laba bersih setelah biaya kemasan dan operasional ada di ', h('a', { href: '#/staf/l/laba_bulanan' }, 'Laporan laba bulanan'), '.'));
 }
 function tabelSederhana(rows, kolom) {
   if (!rows.length) return h('div', { class: 'notice' }, 'Belum ada data.');

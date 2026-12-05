@@ -166,3 +166,5 @@ img.bukti { max-width: 100%; max-height: 70vh; border-radius: 8px; }
 .w-rmb { width: 9rem !important; }
 .grid2 > .card + .card, .grid3 > .card + .card { margin-top: 0; }
 .grid2 + .card, .grid3 + .card { margin-top: 1rem; }
+.bar { height: .6rem; background: #f0edf2; border-radius: 999px; overflow: hidden; margin-top: .35rem; }
+.bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--brand), var(--brand-2)); border-radius: 999px; }

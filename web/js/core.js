@@ -41,7 +41,7 @@ export function tgl(v, jam = false) {
 export function label(s) {
   const t = String(s ?? '');
   if (/^[A-Z]{2,5}$/.test(t)) return t;            // singkatan: DP, BCA, QRIS, CS, PD
-  return t.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase());
+  return t.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase()).replace(/\b(id|dp|cs|pd|qris|bca|co)\b/gi, m => m.toUpperCase()).replace(/\bchina\b/g, 'China').replace(/\bbatam\b/g, 'Batam');
 }
 
 const WARNA = {
