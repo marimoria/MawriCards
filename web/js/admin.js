@@ -1,6 +1,7 @@
 // admin.js — area staf (Supabase Auth): dashboard, antrian kerja, CRUD semua tabel, aksi alur kerja, laporan, peta MO.
 import { sb, h, mount, ganti, rp, tgl, pill, label, toast, gagal, pesanError, modal, tutupModal, konfirmasi } from './core.js';
 import { TABEL, LAPORAN, MENU, PETA_MO, ENUM } from './skema.js';
+import { pesanKonfirmasi, pesanPelunasan, pesanTerimaBayar, pesanKirim, bukaPesan, dataPesan, nomorWa } from './wa.js';
 
 const C = window.MAWRI_CONFIG;
 const PER = 50;
@@ -349,7 +350,11 @@ async function verifikasi(r, status, muat) {
   const { error } = await sb.from('pembayaran').update({ status_verifikasi: status, ...(catatan ? { catatan } : {}) }).eq('id_pembayaran', r.id_pembayaran);
   if (error) return gagal(error);
   toast(status === 'TERVERIFIKASI' ? 'Pembayaran terverifikasi (BR-32: baris otomatis SIAP_CHECKOUT bila DP cukup)' : 'Pembayaran ditolak');
-  muat?.();
+  await muat?.();
+  if (status === 'TERVERIFIKASI') {
+    const d = await dataPesan(r.id_pesanan);
+    if (d) bukaPesan('Tanda terima untuk ' + d.p.username_tiktok, pesanTerimaBayar(d.p, r), d.p.no_whatsapp);
+  }
 }
 function aksiPembayaran(r, muat) {
   const t = [h('button', { class: 'btn soft small', onclick: () => lihatBukti(r.url_bukti) }, 'Bukti')];
@@ -455,6 +460,12 @@ function aksiPengiriman(pg, muat) {
 }
 
 // ---------- detail pesanan ----------
+function tombolPesan(judul, idPesanan, muatLuar, buat) {
+  return h('button', { class: 'btn soft small', onclick: async () => {
+    const d = await dataPesan(idPesanan);
+    if (d) bukaPesan(judul + ' · ' + d.p.kode_pesanan, buat(d), d.p.no_whatsapp, () => detailPesanan(idPesanan, muatLuar));
+  } }, judul);
+}
 async function detailPesanan(idPesanan, muatLuar) {
   const [p, t, b, pb] = await Promise.all([
     sb.from('pesanan').select('*, client(username_tiktok,nama_penerima,no_whatsapp,email,status)').eq('id_pesanan', idPesanan).single(),
@@ -465,7 +476,7 @@ async function detailPesanan(idPesanan, muatLuar) {
   const err = p.error || t.error || b.error;
   if (err) return gagal(err);
   const ps = p.data, tg = t.data || {}, cl = ps.client || {};
-  const muatUlang = () => { detailPesanan(idPesanan, muatLuar); muatLuar?.(); };
+  const muatUlang = () => { muatLuar?.(); return detailPesanan(idPesanan, muatLuar); };
 
   const barisRow = r => {
     const selStatus = h('select', {}, ENUM.stBaris.map(s => h('option', { value: s, selected: s === r.status }, label(s))));
@@ -494,7 +505,9 @@ async function detailPesanan(idPesanan, muatLuar) {
         if (!await konfirmasi(`Konfirmasi stok pesanan ${ps.kode_pesanan}? Batalkan dulu baris yang stoknya habis. Harga custom dan diskon referral dihitung, batas bayar DP 24 jam dimulai.`)) return detailPesanan(idPesanan, muatLuar);
         const { error } = await sb.rpc('fn_konfirmasi_pesanan', { p_kode: ps.kode_pesanan });
         if (error) return gagal(error);
-        toast('Pesanan dikonfirmasi'); muatUlang();
+        toast('Pesanan dikonfirmasi'); muatLuar?.();
+        const d = await dataPesan(idPesanan);
+        if (d) bukaPesan('Pesan konfirmasi untuk ' + d.p.username_tiktok, pesanKonfirmasi(d.p, d.items), d.p.no_whatsapp, () => detailPesanan(idPesanan, muatLuar));
       } }, 'Konfirmasi stok (TR-08)') : null),
     h('div', { class: 'grid3', style: { marginTop: '.75rem' } },
       h('div', {}, h('div', { class: 'small muted' }, 'Client'), h('b', {}, '@' + cl.username_tiktok), ' ', pill(cl.status), h('div', { class: 'small' }, `${cl.nama_penerima} · ${cl.no_whatsapp}`)),
@@ -504,6 +517,12 @@ async function detailPesanan(idPesanan, muatLuar) {
       [['Subtotal', tg.subtotal], ['Diskon referral', ps.diskon_referral], ['Denda', tg.denda], ['Total', tg.total_tagihan], ['DP minimum', tg.dp_minimum], ['Dibayar', tg.dibayar], ['Sisa', tg.sisa_tagihan], ['Laba est.', tg.laba_estimasi]]
         .map(([k, v]) => h('div', { class: 'stat' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, rp(v))))),
     ps.catatan ? h('div', { class: 'notice' }, 'Catatan: ' + ps.catatan) : null,
+    h('div', { class: 'row', style: { marginTop: '.75rem' } }, h('b', { class: 'small' }, 'Pesan WhatsApp:'),
+      h('a', { class: 'btn ghost small', href: `https://wa.me/${nomorWa(cl.no_whatsapp)}`, target: '_blank', rel: 'noopener' }, 'Chat'),
+      ps.dikonfirmasi_pada ? tombolPesan('Konfirmasi & link bayar', idPesanan, muatLuar, d => pesanKonfirmasi(d.p, d.items)) : null,
+      ps.tiba_gudang_pada && Number(tg.sisa_tagihan) > 0 ? tombolPesan('Tagihan pelunasan', idPesanan, muatLuar, d => pesanPelunasan(d.p)) : null,
+      ps.id_pengiriman || (tg.status_bayar === 'LUNAS' && tg.progres_pesanan === 'TIBA_DI_GUDANG_ID') ? tombolPesan('Siap kirim / Shopee', idPesanan, muatLuar, d => pesanKirim(d.p)) : null,
+      !ps.dikonfirmasi_pada ? h('span', { class: 'small muted' }, 'Pesan konfirmasi muncul setelah stok dikonfirmasi.') : null),
     h('div', { class: 'row' }, h('h3', {}, 'Baris pesanan'), h('button', { class: 'btn soft small', onclick: () => formTabel('baris_pesanan', null, { id_pesanan: idPesanan }, muatUlang) }, '+ Tambah baris')),
     h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['No', 'Item', 'Qty', 'Harga', 'Status', 'Kondisi', ''].map(x => h('th', {}, x)))), h('tbody', {}, b.data.map(barisRow)))),
     h('h3', {}, 'Pembayaran'),
